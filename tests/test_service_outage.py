@@ -5,6 +5,7 @@ from requests import Response
 
 from danawa_http_static import (
     DanawaServiceUnavailable,
+    DanawaAccessDenied,
     DanawaStaticHttpClient,
     ParsedProductPage,
 )
@@ -66,12 +67,26 @@ class ServiceOutageTests(unittest.TestCase):
         self.session.close.assert_called_once()
         sleep.assert_not_called()
 
-    def test_forbidden_still_fails_closed(self):
-        self.response('https://prod.danawa.com/list/ajax/getProductList.ajax.php', 403)
+    def test_access_refusals_stop_without_retry(self):
+        for status in (401, 403, 429):
+            with self.subTest(status=status):
+                self.session.reset_mock()
+                self.response('https://prod.danawa.com/list/ajax/getProductList.ajax.php', status)
+                with patch.object(self.client, 'CreateSession', return_value=self.session), \
+                     patch.object(self.client, 'ParseProductPageHtml') as parse, \
+                     patch('danawa_http_static.time.sleep') as sleep:
+                    with self.assertRaisesRegex(DanawaAccessDenied, f'HTTP {status}'):
+                        self.fetch()
+                self.session.post.assert_called_once()
+                self.session.close.assert_called_once()
+                parse.assert_not_called()
+                sleep.assert_not_called()
+
+    def test_probe_uses_one_attempt_even_on_transient_failure(self):
+        self.response('https://prod.danawa.com/list/ajax/getProductList.ajax.php', 503)
         with patch.object(self.client, 'CreateSession', return_value=self.session), \
-             patch.object(self.client, 'ParseProductPageHtml') as parse, \
-             patch('danawa_http_static.time.sleep'), patch('builtins.print'):
-            with self.assertRaisesRegex(RuntimeError, '403 Client Error'):
-                self.fetch()
-        self.assertEqual(self.session.post.call_count, 4)
-        parse.assert_not_called()
+             patch('danawa_http_static.time.sleep') as sleep:
+            with self.assertRaisesRegex(RuntimeError, 'after 1 attempts'):
+                self.client.FetchProductPage('CPU', self.url, self.fields, 'NEW', 1, attempts=1)
+        self.session.post.assert_called_once()
+        sleep.assert_not_called()

@@ -18,8 +18,16 @@ from danawa_http import (
 )
 
 
-class DanawaServiceUnavailable(RuntimeError):
+class DanawaUpstreamStop(RuntimeError):
+    """Stop this run rather than repeat explicitly refused requests."""
+
+
+class DanawaServiceUnavailable(DanawaUpstreamStop):
     """The request reached Danawa's explicit service interruption notice."""
+
+
+class DanawaAccessDenied(DanawaUpstreamStop):
+    """The server explicitly refused or rate-limited the request."""
 
 
 @dataclass(frozen=True)
@@ -108,7 +116,10 @@ class DanawaStaticHttpClient(DanawaHttpClient):
         sortMethod,
         pageNumber,
         requireTotalProductCount=False,
+        attempts=PRODUCT_REQUEST_ATTEMPTS,
     ):
+        if not 1 <= attempts <= PRODUCT_REQUEST_ATTEMPTS:
+            raise ValueError('Invalid request attempt count')
         fields = self.BuildStaticProductListFields(
             staticFields,
             sortMethod,
@@ -116,7 +127,7 @@ class DanawaStaticHttpClient(DanawaHttpClient):
         )
         lastError = None
 
-        for attempt in range(1, PRODUCT_REQUEST_ATTEMPTS + 1):
+        for attempt in range(1, attempts + 1):
             session = self.CreateSession()
             session.headers.update(
                 {
@@ -140,6 +151,14 @@ class DanawaStaticHttpClient(DanawaHttpClient):
                         f'(HTTP {response.status_code}); '
                         f'{crawlingName} -> {sortMethod} page {pageNumber}'
                     )
+                if response.status_code in (401, 403, 429):
+                    raise DanawaAccessDenied(
+                        f'HTTP {response.status_code} access refused: {finalHost}; '
+                        f'{crawlingName} -> {sortMethod} page {pageNumber}; '
+                        f'content-type={response.headers.get("Content-Type", "unknown")!r}; '
+                        f'bytes={len(response.content)}; '
+                        f'Retry-After={response.headers.get("Retry-After", "not provided")!r}'
+                    )
                 response.raise_for_status()
 
                 page = self.ParseProductPageHtml(
@@ -151,12 +170,12 @@ class DanawaStaticHttpClient(DanawaHttpClient):
                     print(
                         f'HTTP product page recovered : {crawlingName} '
                         f'-> {sortMethod} page {pageNumber}, '
-                        f'attempt {attempt}/{PRODUCT_REQUEST_ATTEMPTS}'
+                        f'attempt {attempt}/{attempts}'
                     )
 
                 return page
 
-            except DanawaServiceUnavailable:
+            except DanawaUpstreamStop:
                 # Retrying an explicit service interruption notice cannot
                 # produce a valid product list. Preserve the category data.
                 raise
@@ -165,7 +184,7 @@ class DanawaStaticHttpClient(DanawaHttpClient):
                 print(
                     f'HTTP product page failed : {crawlingName} '
                     f'-> {sortMethod} page {pageNumber}, '
-                    f'attempt {attempt}/{PRODUCT_REQUEST_ATTEMPTS}: {error}'
+                    f'attempt {attempt}/{attempts}: {error}'
                 )
 
                 if response is not None:
@@ -179,10 +198,10 @@ class DanawaStaticHttpClient(DanawaHttpClient):
             finally:
                 session.close()
 
-            if attempt < PRODUCT_REQUEST_ATTEMPTS:
+            if attempt < attempts:
                 time.sleep(PRODUCT_REQUEST_RETRY_DELAY_SECONDS * attempt)
 
         raise RuntimeError(
-            f'HTTP product page failed after {PRODUCT_REQUEST_ATTEMPTS} attempts: '
+            f'HTTP product page failed after {attempts} attempts: '
             f'{crawlingName} -> {sortMethod} page {pageNumber}: {lastError}'
         ) from lastError
