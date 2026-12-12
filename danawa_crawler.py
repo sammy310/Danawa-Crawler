@@ -14,6 +14,7 @@ from selenium.common.exceptions import ElementClickInterceptedException, Timeout
 from datetime import datetime
 from datetime import timedelta
 from pytz import timezone
+import argparse
 import csv
 import os
 import os.path
@@ -26,7 +27,8 @@ from multiprocessing import Pool
 
 from github import Github
 
-from danawa_http_static import DanawaStaticHttpClient
+from danawa_http_static import DanawaStaticHttpClient, DanawaUpstreamStop
+from danawa_incidents import report_incident
 
 IS_TEST = False
 # IS_TEST = True
@@ -67,6 +69,8 @@ class DanawaCrawler:
     def __init__(self):
         self.errorList = list()
         self.successfulCategoryNames = list()
+        self.skippedCategoryNames = list()
+        self.upstreamStop = None
         self.crawlingCategory = list()
         with open(CRAWLING_DATA_CSV_FILE, 'r', newline='') as file:
             for crawlingValues in csv.reader(file, skipinitialspace=True):
@@ -74,29 +78,52 @@ class DanawaCrawler:
                     self.crawlingCategory.append({STR_NAME: crawlingValues[0], STR_URL: crawlingValues[1], STR_CRAWLING_PAGE_SIZE: int(crawlingValues[2])})
 
     def StartCrawling(self):
-        self.chrome_option = Options()
-        self.chrome_option.add_argument('--headless')
-        self.chrome_option.add_argument('--window-size=1920x1080')
-        self.chrome_option.add_argument('--start-maximized')
-        self.chrome_option.add_argument('--disable-gpu')
-        self.chrome_option.add_argument('lang=ko=KR')
-        custom_user_agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
-        self.chrome_option.add_argument(f'user-agent={custom_user_agent}')
-        self.chrome_option.add_argument('--no-sandbox')
-        self.chrome_option.add_argument('--disable-dev-shm-usage')
+        self.errorList = []
+        self.successfulCategoryNames = []
+        self.skippedCategoryNames = []
+        self.upstreamStop = None
 
-
-        if __name__ == '__main__':
-            with Pool(processes=PROCESS_COUNT) as pool:
-                results = pool.map(self.CrawlingCategoryHttp, self.crawlingCategory)
-
-            self.errorList = list()
-            self.successfulCategoryNames = list()
-            for crawlingName, errorMessage in results:
-                if errorMessage is None:
-                    self.successfulCategoryNames.append(crawlingName)
+        def record(results):
+            for name, error in results:
+                if error is None:
+                    self.successfulCategoryNames.append(name)
                 else:
-                    self.errorList.append(crawlingName)
+                    self.errorList.append(name)
+                    if error.startswith('UPSTREAM_STOP:') and self.upstreamStop is None:
+                        self.upstreamStop = error.removeprefix('UPSTREAM_STOP:').strip()
+
+        categories = self.crawlingCategory
+        if not categories:
+            raise RuntimeError('No crawl categories configured')
+
+        # A single initial category detects a shared access refusal before
+        # starting parallel work. Finish in-flight categories, but do not
+        # schedule another batch after an explicit upstream refusal.
+        record([self.CrawlingCategoryHttp(categories[0])])
+        next_index = 1
+        if not self.upstreamStop and next_index < len(categories):
+            with Pool(processes=PROCESS_COUNT) as pool:
+                while next_index < len(categories) and not self.upstreamStop:
+                    batch = categories[next_index:next_index + PROCESS_COUNT]
+                    record(pool.map(self.CrawlingCategoryHttp, batch))
+                    next_index += len(batch)
+
+        if self.upstreamStop:
+            self.skippedCategoryNames = [
+                item[STR_NAME] for item in categories[next_index:]
+            ]
+            self.errorList.extend(self.skippedCategoryNames)
+            print(f'Upstream stop: {self.upstreamStop}')
+            print('Categories not attempted: ' + ', '.join(self.skippedCategoryNames))
+
+    def Probe(self):
+        # One ordinary request, no history changes, no issue writes.
+        category = self.crawlingCategory[0]
+        name, url = category[STR_NAME], category[STR_URL]
+        client = DanawaStaticHttpClient()
+        fields = client.GetStaticProductListFields(name, url)
+        page = client.FetchProductPage(name, url, fields, 'NEW', 1, attempts=1)
+        print(f'Probe OK: {name}, {len(page.products)} products')
 
     def RemoveKnownBlockingOverlays(self, browser):
         browser.execute_script(
@@ -463,8 +490,10 @@ class DanawaCrawler:
 
             os.replace(crawlingTempPath, crawlingDataPath)
 
-        except Exception:
+        except Exception as error:
             errorMessage = traceback.format_exc()
+            if isinstance(error, DanawaUpstreamStop):
+                errorMessage = 'UPSTREAM_STOP: ' + str(error)
             print('Error - ' + crawlingName + ' ->')
             print(errorMessage)
 
@@ -732,25 +761,35 @@ class DanawaCrawler:
         return (datetime.now(tz))
 
     def CreateIssue(self):
-        if len(self.errorList) > 0:
-            g = Github(os.environ[GITHUB_TOKEN_KEY])
-            repo = g.get_repo(GITHUB_REPOSITORY_NAME)
-            
-            title = f'Crawling Error - ' + self.GetCurrentDate().strftime('%Y-%m-%d')
-            body = ''
-            for err in self.errorList:
-                body += f'- {err}\n'
-            labels = [repo.get_label('bug')]
-            repo.create_issue(title=title, body=body, labels=labels)
-        
+        token = os.environ.get(GITHUB_TOKEN_KEY)
+        if not token:
+            print('Issue reporting skipped: no GitHub token')
+            return
+        repo = Github(token).get_repo(GITHUB_REPOSITORY_NAME)
+        run_id = os.environ.get('GITHUB_RUN_ID', '')
+        run_attempt = os.environ.get('GITHUB_RUN_ATTEMPT', '1')
+        run_url = (
+            f"https://github.com/{GITHUB_REPOSITORY_NAME}/actions/runs/{run_id}"
+            if run_id else ''
+        )
+        report_incident(
+            repo, self.errorList, self.skippedCategoryNames, self.upstreamStop,
+            self.GetCurrentDate().isoformat(), run_id + ':' + run_attempt if run_id else '',
+            run_url,
+        )
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--probe', action='store_true', help='One read-only product-list request')
+    args = parser.parse_args()
     crawler = DanawaCrawler()
-    crawler.DataRefresh()
-    crawler.StartCrawling()
-    crawler.DataSort()
-    crawler.CreateIssue()
-
-    if crawler.errorList:
-        sys.exit(1)
+    if args.probe:
+        crawler.Probe()
+    else:
+        crawler.DataRefresh()
+        crawler.StartCrawling()
+        crawler.DataSort()
+        crawler.CreateIssue()
+        if crawler.errorList:
+            sys.exit(1)
