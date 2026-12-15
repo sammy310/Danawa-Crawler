@@ -13,7 +13,7 @@ from collections import Counter
 from danawa_catalog_collection import PageKey, PageObservation, category_id, request_key
 from danawa_document_audit import inspect_document
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
-                                  SORT_LABELS, SIZE_LABEL)
+                                  catalog_bottom_snapshot, SORT_LABELS, SIZE_LABEL)
 from danawa_rsc import CatalogSchemaError, parse_catalog, require
 from danawa_rsc_csv import preview_rows
 from danawa_request_diagnostics import rejection_profile
@@ -144,7 +144,7 @@ def expected_key(action):
 
 def run_probe(action, *, headless=False, permitted=False, progress=None):
     require(permitted is True, 'Confirm permitted browser automation before running')
-    key = expected_key('page2' if action == 'inspect-pagination' else action)
+    key = expected_key('page2' if action in ('inspect-pagination', 'inspect-bottom') else action)
     started = monotonic()
 
     def phase(name):
@@ -206,12 +206,28 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
                     and before['catalog_unique_representative_ids'] == 30,
                     'Initial DOM does not match observed baseline')
             check_stopped()
-            if action == 'inspect-pagination':
+            if action in ('inspect-pagination', 'inspect-bottom'):
                 phase('pagination_inspect')
                 snapshot = pagination_snapshot(page)
                 check_stopped()
-                return {'category': 'CPU', 'action': action, 'pagination': snapshot,
-                        'history_written': False, 'production_ready': False}
+                result = {'category': 'CPU', 'action': action, 'pagination': snapshot,
+                          'history_written': False, 'production_ready': False}
+                if action == 'inspect-bottom':
+                    phase('catalog_bottom')
+                    result['before_scroll'] = catalog_bottom_snapshot(page)
+                    require(result['before_scroll']['found'], 'Catalog list boundary not found')
+                    check_stopped()
+                    catalog_bottom_snapshot(page, scroll=True)
+                    # Bounded observation of ordinary scroll-triggered rendering;
+                    # no page control is clicked, no request is replayed.
+                    for delay in (250, 750, 1500):
+                        page.wait_for_timeout(delay)
+                        check_stopped()
+                    result['after_scroll'] = catalog_bottom_snapshot(page)
+                    result['pagination_after_scroll'] = pagination_snapshot(page)
+                    check_stopped()
+                    require(same_catalog(page.url), 'Unexpected navigation after scroll')
+                return result
             # Register listeners before the single click. A timeout is not
             # permission to retry or relax request validation.
             tracing = True
@@ -265,7 +281,7 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--action', choices=('new', 'size90', 'page2', 'inspect-pagination'), default='new')
+    cli.add_argument('--action', choices=('new', 'size90', 'page2', 'inspect-pagination', 'inspect-bottom'), default='new')
     cli.add_argument('--headless', action='store_true')
     cli.add_argument('--confirm-permitted', action='store_true',
                      help='Only set after confirming applicable automation/access conditions')

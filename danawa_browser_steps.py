@@ -60,7 +60,7 @@ def pagination_snapshot(page):
         const controls = document.querySelectorAll(
             'button,a,[role="button"],[role="link"],[aria-current],[tabindex]');
         for (const el of controls) {
-            if (!visible(el)) continue;
+            if (!visible(el) || el.closest('.dnw-catalog-item')) continue;
             const text = knownLabel(el.textContent);
             const label = knownLabel(el.getAttribute('aria-label'));
             const current = el.getAttribute('aria-current');
@@ -68,6 +68,8 @@ def pagination_snapshot(page):
             const paginationMarker = /paginat|paging|page[-_]?number|page[-_]?button/i.test(
                 testId + ' ' + String(el.className || ''));
             if (!text && !label && current !== 'page' && !paginationMarker) continue;
+            if (text && /^[0-9]+$/.test(text) && Number(text) > 100 &&
+                !label && !paginationMarker && current !== 'page') continue;
             const role = el.getAttribute('role');
             candidates.push({
                 tag: el.tagName.toLowerCase(),
@@ -83,3 +85,19 @@ def pagination_snapshot(page):
                     '.dnw-product-list .dnw-product-info [data-testid="ProductListTitle"] a[href]')]
                     .filter(visible).length};
     }''')
+
+
+def catalog_bottom_snapshot(page, *, scroll=False):
+    """Read catalog geometry; optionally scroll once to its lower boundary."""
+    return page.evaluate('''scroll => {
+        const list = document.querySelector('#productListArea .dnw-product-list');
+        if (!list) return {found: false};
+        const rect = list.getBoundingClientRect();
+        const bottom = window.scrollY + rect.bottom;
+        if (scroll) window.scrollTo({top: Math.max(0, bottom - innerHeight + 160),
+                                     behavior: 'instant'});
+        return {found: true, list_bottom: Math.round(bottom),
+                scroll_y: Math.round(window.scrollY),
+                viewport_height: Math.round(innerHeight),
+                document_height: document.documentElement.scrollHeight};
+    }''', arg=scroll)

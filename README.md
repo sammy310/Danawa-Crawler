@@ -210,3 +210,13 @@ Timeout at ui_click은 UI 조작 자체가 반환되지 않았음을, Timeout at
     python danawa_browser_probe.py --action inspect-pagination --confirm-permitted
 
 위 진단은 정상 초기 페이지를 열어 화면에 존재하는 페이지 이동 후보의 제한된 속성을 읽기만 합니다. 버튼 클릭이나 추가 페이지 이동은 하지 않습니다. 기존 page2 진단이 시간 초과하면 동일한 스냅샷을 실패 로그에 추가합니다. 원문 HTML, href, 임의 문자열 및 요청 데이터는 출력하지 않습니다. 선택자를 추정하여 변경하지 않았으며 운영 크롤러 및 가격 이력은 변경하지 않았습니다.
+
+
+### DC-14B-3B-5: 목록 하단 진단
+
+사용자의 inspect-pagination 결과에 실제 페이지 번호 또는 다음 페이지 컨트롤이 나타나지 않았습니다. 최초 HTML의 ProductListContainer 및 productListArea도 목록 컨트롤을 포함하지 않았습니다. 기존 2페이지 HAR에는 상품 응답이 있었으므로 현재 UI 구조 또는 지연 표시 여부를 확인해야 합니다.
+
+    git pull --ff-only
+    python danawa_browser_probe.py --action inspect-bottom --confirm-permitted
+
+초기 스냅샷 후 상품 목록 하단으로 한 번 정상 스크롤하고 최대 2.5초 동안 관측하여 전후 페이지 이동 후보와 목록 위치를 출력합니다. 상품 카드 내부 버튼과 100 초과 단순 숫자 버튼을 후보에서 제외합니다. 버튼 클릭, 추가 페이지 이동, 요청 재생, 가격 이력 저장은 하지 않습니다. 사이트의 스크롤에 따른 자연스러운 요청은 발생할 수 있으며 접근 거부 시 중단합니다. 이 진단에서도 이동 컨트롤이 없으면 사용자가 일반 브라우저에서 실제 이동 UI를 확인해야 합니다. 지연 렌더링 여부는 아직 확정되지 않았습니다.

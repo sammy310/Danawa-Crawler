@@ -2,7 +2,8 @@
 import os
 import unittest
 
-from danawa_browser_steps import apply_action, wait_for_catalog_dom, pagination_snapshot
+from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
+                                  catalog_bottom_snapshot)
 
 HTML = '''<base href="https://prod.danawa.com/">
 <button role="tab" aria-selected="true">인기상품순</button>
@@ -84,6 +85,39 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     self.assertEqual(report['controls'][1]['current'], 'page')
                     self.assertTrue(report['controls'][2]['pagination_marker'])
                     self.assertNotIn('private', str(report))
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
+
+    def test_catalog_bottom_scroll_and_product_controls_excluded(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    page.set_content('''<section id="productListArea">
+                        <div class="dnw-product-list" style="height:3000px">
+                        <div class="dnw-catalog-item"><button>2</button>
+                        <button>1788</button></div></div>
+                        <nav><button aria-label="2페이지">2</button></nav>
+                        </section><div style="height:1000px"></div>''')
+                    before = catalog_bottom_snapshot(page)
+                    self.assertTrue(before['found'])
+                    self.assertEqual(before['scroll_y'], 0)
+                    catalog_bottom_snapshot(page, scroll=True)
+                    after = catalog_bottom_snapshot(page)
+                    self.assertGreater(after['scroll_y'], 0)
+                    self.assertEqual(len(pagination_snapshot(page)['controls']), 1)
+                    self.assertEqual(pagination_snapshot(page)['controls'][0]['label'], '2페이지')
                 finally:
                     context.close()
             finally:
