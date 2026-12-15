@@ -74,3 +74,20 @@ HAR는 개발자 도구 Network에서 평소의 상품 정렬 동작을 관찰�
 - 결과가 비어 있거나 비교 불가이면 증거 부족입니다. 기존 요청 규격을 자동 수정하지 않습니다.
 
 HTTP 403은 여전히 접근 거부입니다. 오프라인에서 규격 차이를 확인하더라도 서버가 허용하는 수집 방식인지 별도로 확인해야 합니다. 정상 수집 검증 전에는 운영 수집 경로를 교체하지 않습니다.
+
+
+### 신규 RSC 오프라인 파서 및 CSV 미리보기 (DC-12A/B, DC-13A)
+
+브라우저 관찰 결과 기존 PHP AJAX 대신 Next.js Server Action 형식의 상품 목록 응답이 확인되었습니다. 신규 모듈은 **저장된 응답만** 해석하며 운영 수집 경로를 교체하지 않습니다.
+
+    python danawa_rsc_preview.py CPU_LISTCOUNT.har --repair-mojibake --expected-page 2 --expected-size 90
+    python danawa_rsc_preview.py RAM_PAGE2.har --repair-mojibake --expected-page 2 --expected-size 30 --csv-preview RAM_preview.csv
+    python -m unittest discover -s tests -v
+
+- 관찰된 Flight root action 참조 및 inline JSON 구조만 지원합니다. 일반 Flight 디코더가 아닙니다.
+- 페이지 수/상품 수/대표 ID/구성 ID를 검증하며, 모르는 구조와 가격 상태는 실패 처리합니다.
+- 대표 상품 1행에 표시되는 구성별 가격을 저장하는 기존 CSV 형식을 미리보기로 변환합니다. 숨겨진 구성은 데이터 모델에 보존하되 미리보기에서는 제외합니다.
+- 기존 최저가(배송비 미포함)와 용량당 가격 및 순위 제거 후 구분자 형태를 유지하도록 설계했습니다. 실제 전체 이력과의 동등성, 순위와 숨김 표시 및 쇼핑몰별 가격 등은 추가 검증 대상입니다.
+- 미리보기는 새 파일에만 쓰고 crawl_data 내부 경로는 거부합니다. 기존 데이터나 Issue는 수정하지 않습니다.
+- HAR 파일 원본, 세션 정보, 요청 식별자는 저장소에 포함하지 않습니다. 테스트는 합성 데이터로 실행합니다.
+- 자동화 접근 허용 여부를 확인하기 전에는 신규 네트워크 수집 코드를 추가하지 않으며 403을 우회하거나 캡처한 요청을 재생하지 않습니다.
