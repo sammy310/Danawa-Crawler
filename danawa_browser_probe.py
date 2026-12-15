@@ -1,0 +1,158 @@
+"""Opt-in, single-interaction browser feasibility probe.
+
+Use only when ordinary browser automation of the public catalog is permitted.
+No replay, stealth, custom identity, authentication, bulk crawl, or price writes.
+"""
+import argparse
+import json
+import sys
+from urllib.parse import urlsplit
+
+from danawa_catalog_collection import PageKey, PageObservation, category_id, request_key
+from danawa_document_audit import inspect_document
+from danawa_rsc import CatalogSchemaError, parse_catalog, require
+from danawa_rsc_csv import preview_rows
+
+URL = 'https://prod.danawa.com/list/?cate=112747'
+DENIAL = (401, 403, 429, 503)
+TIMEOUT = 20000
+MAX_BODY = 32 * 1024 * 1024
+
+
+class ProbeStopped(CatalogSchemaError):
+    pass
+
+
+def guard_status(status):
+    if status in DENIAL:
+        raise ProbeStopped(f'HTTP {status}: access refused, limited or unavailable; stopping')
+    require(status == 200, f'Unexpected HTTP status {status}')
+
+
+def same_catalog(url):
+    try:
+        return category_id(url) == '112747'
+    except (ValueError, TypeError):
+        return False
+
+
+def is_target_response(response, key):
+    if not same_catalog(response.url):
+        return False
+    # A refusal on the catalog endpoint must not be treated as a timeout
+    # just because the refused request does not have a matching body.
+    if response.status in DENIAL:
+        return True
+    req = response.request
+    if req.method != 'POST':
+        return False
+    try:
+        actual = request_key({'method': req.method, 'url': req.url,
+                              'postData': {'text': req.post_data}})
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return actual == key
+
+
+def decode_observation(response, key):
+    guard_status(response.status)
+    require(is_target_response(response, key), 'Unmatched catalog response')
+    mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
+    require(mime == 'text/x-component', 'Unexpected catalog response format')
+    body = response.body()
+    require(isinstance(body, bytes) and len(body) <= MAX_BODY, 'Invalid catalog response size')
+    page = parse_catalog(body.decode('utf-8'), expected_page=key.page, expected_size=key.size)
+    require(page.total_count > 0 and bool(page.products), 'Empty catalog response')
+    return PageObservation(key, page)
+
+
+def expected_key(action):
+    if action == 'new':
+        return PageKey('112747', 'NEW', 1, 30)
+    if action == 'size90':
+        return PageKey('112747', 'BEST', 1, 90)
+    raise CatalogSchemaError('Unsupported probe action')
+
+
+def run_probe(action, *, headless=False, permitted=False):
+    require(permitted is True, 'Confirm permitted browser automation before running')
+    key = expected_key(action)
+    # Optional dependency, intentionally separate from the production runner.
+    from playwright.sync_api import sync_playwright, expect
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=headless)
+        try:
+            context = browser.new_context()
+            page = context.new_page()
+            page.set_default_timeout(TIMEOUT)
+            stops = []
+
+            def observe(response):
+                # Fail conservatively on explicit denial from the catalog host.
+                if urlsplit(response.url).hostname == 'prod.danawa.com' and response.status in DENIAL:
+                    stops.append(response.status)
+
+            def check_stopped():
+                if stops:
+                    guard_status(stops[0])
+
+            page.on('response', observe)
+            initial = page.goto(URL, wait_until='domcontentloaded', timeout=TIMEOUT)
+            require(initial is not None, 'Missing initial document response')
+            guard_status(initial.status)
+            check_stopped()
+            require(same_catalog(page.url), 'Unexpected navigation')
+            page.locator('.dnw-product-list [data-testid="ProductListTitle"] a').first.wait_for(state='visible')
+            sort_best = page.locator('button[aria-selected="true"]').get_by_text('인기상품순', exact=True)
+            # Verify the known initial state before triggering one interaction.
+            expect(sort_best).to_be_visible(timeout=TIMEOUT)
+            size = page.get_by_label('페이지당 아이템 개수', exact=True)
+            expect(size).to_have_value('30', timeout=TIMEOUT)
+            before = inspect_document(page.content(), URL)
+            require(before['catalog_product_candidates'] == 30
+                    and before['catalog_unique_representative_ids'] == 30,
+                    'Initial DOM does not match observed baseline')
+            check_stopped()
+            with page.expect_response(lambda response: is_target_response(response, key), timeout=TIMEOUT) as info:
+                if action == 'new':
+                    page.get_by_text('신상품순', exact=True).click()
+                else:
+                    size.select_option('90')
+            check_stopped()
+            observation = decode_observation(info.value, key)
+            check_stopped()
+            rows = preview_rows(observation.page)
+            # No persistence: report counts only, not raw headers or prices.
+            return {'category': 'CPU', 'action': action, 'sort': key.sort,
+                    'page': key.page, 'size': key.size, 'products': len(rows),
+                    'total_count': observation.page.total_count,
+                    'total_pages': observation.page.total_pages,
+                    'initial_dom_products': before['catalog_product_candidates'],
+                    'history_written': False, 'production_ready': False}
+        finally:
+            browser.close()
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--action', choices=('new', 'size90'), default='new')
+    cli.add_argument('--headless', action='store_true')
+    cli.add_argument('--confirm-permitted', action='store_true',
+                     help='Only set after confirming applicable automation/access conditions')
+    args = cli.parse_args()
+    if not args.confirm_permitted:
+        cli.error('This optional probe requires --confirm-permitted; no browser was started')
+    try:
+        result = run_probe(args.action, headless=args.headless, permitted=args.confirm_permitted)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    except Exception as exc:
+        # Playwright exceptions can contain URLs or request details.
+        print(f'Probe stopped: {str(exc) if isinstance(exc, CatalogSchemaError) else type(exc).__name__}',
+              file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
