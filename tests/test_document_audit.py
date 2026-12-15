@@ -64,3 +64,30 @@ class DocumentAuditTests(unittest.TestCase):
         result = inspect_document(html, URL)
         self.assertEqual(result['invalid_jsonld_scripts'], 1)
         self.assertEqual(result['legacy_product_nodes'], 1)
+
+
+    def test_streamed_catalog_separate_from_visible_markup_and_ads(self):
+        html = '''<div hidden id="S:2"><div class="dnw-product-list">
+        <div class="dnw-catalog-item"><div class="dnw-product-list-item">
+        <div class="dnw-product-info"><div data-testid="ProductListTitle">
+        <a href="/info/?pcode=123">CPU</a></div></div>
+        <ul><li><a href="/info/?pcode=123" aria-label="정품 120,000원">120,000원</a></li>
+        <li><a href="/info/?pcode=124" aria-label="벌크 110,000원">110,000원</a></li></ul>
+        </div></div>
+        <div class="dnw-catalog-item"><div class="dnw-product-list-item">광고</div></div>
+        <div class="dnw-catalog-item">unknown</div>
+        </div><button data-state="active">인기상품순</button>
+        <select aria-label="페이지당 아이템 개수"><option value="30">30개</option>
+        <option value="60">60개</option><option value="90">90개</option></select></div>'''
+        result = inspect_document(html, URL)
+        self.assertEqual(result['markup_product_link_ids'], 0)
+        self.assertEqual(result['catalog_item_wrappers'], 3)
+        self.assertEqual(result['catalog_product_candidates'], 1)
+        self.assertEqual(result['catalog_ad_candidates'], 1)
+        self.assertEqual(result['catalog_unknown_wrappers'], 1)
+        self.assertEqual(result['catalog_stream_fragment_products'], 1)
+        self.assertEqual(result['catalog_unique_representative_ids'], 1)
+        self.assertEqual(result['catalog_price_link_candidates'], 2)
+        self.assertEqual(result['page_size_options'], [30, 60, 90])
+        self.assertEqual(result['observed_active_sort'], 'BEST')
+        self.assertFalse(result['price_contract_verified'])
