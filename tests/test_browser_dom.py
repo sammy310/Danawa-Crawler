@@ -1,6 +1,7 @@
 """Optional offline Chromium fixture; no navigation or real HTTP requests."""
 import os
 import unittest
+from danawa_browser_readiness import CatalogActivity, wait_initial_ready
 
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
                                   catalog_bottom_snapshot, prepare_pagination)
@@ -164,6 +165,50 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     prepare_pagination(page, check_stopped=lambda: None, timeout=3000)
                     self.assertTrue(page.get_by_role('button', name='페이지 2', exact=True).is_visible())
                     self.assertGreater(catalog_bottom_snapshot(page)['scroll_y'], 0)
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
+
+    def test_initial_readiness_waits_for_delayed_ui_handler(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    page.set_content('''<button role="tab" aria-selected="true">인기상품순</button>
+                      <button role="tab" aria-selected="false" id="new">신상품순</button>
+                      <select aria-label="페이지당 아이템 개수"><option>30</option></select>
+                      <section id="productListArea"><div class="dnw-product-list"></div></section>
+                      <script>
+                      document.querySelector('.dnw-product-list').innerHTML =
+                        Array.from({length:30}, (_,i) =>
+                          '<div class="dnw-catalog-item"><div class="dnw-product-list-item">'
+                          + '<div class="dnw-product-info"><div data-testid="ProductListTitle">'
+                          + '<a href="/info/?pcode=' + (i+1) + '">Product</a>'
+                          + '</div></div></div></div>').join('');
+                      setTimeout(() => {
+                        document.querySelector('#new').onclick = () => {
+                          document.querySelector('[aria-selected="true"]').setAttribute('aria-selected','false');
+                          document.querySelector('#new').setAttribute('aria-selected','true');
+                        };
+                      }, 800);
+                      </script>''')
+                    state = wait_initial_ready(page, CatalogActivity(),
+                                               check_stopped=lambda: None, timeout=5000)
+                    self.assertEqual(state['primary_titles'], 30)
+                    self.assertGreaterEqual(state['settle_seconds'], 1.5)
+                    apply_action(page, 'new')
+                    self.assertEqual(page.get_by_role('tab', name='신상품순').get_attribute(
+                        'aria-selected'), 'true')
                 finally:
                     context.close()
             finally:

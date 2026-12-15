@@ -17,6 +17,7 @@ from danawa_browser_steps import (apply_action, prepare_pagination, wait_for_cat
 from danawa_catalog_collection import (CategorySpec, PageKey, checked_page,
                                        collect_category)
 from danawa_rsc import CatalogSchemaError, require
+from danawa_browser_readiness import CatalogActivity, ui_snapshot, wait_initial_ready
 
 SPEC = CategorySpec('CPU', '112747', 2)
 WARMUP = PageKey('112747', 'NEW', 1, 30)
@@ -74,6 +75,7 @@ def run_collection(*, permitted=False, headless=False, progress=None):
             page = browser.new_context().new_page()
             page.set_default_timeout(TIMEOUT)
             stops = []
+            activity = CatalogActivity()
 
             def observe(response):
                 if urlsplit(response.url).hostname == 'prod.danawa.com' and response.status in DENIAL:
@@ -84,6 +86,9 @@ def run_collection(*, permitted=False, headless=False, progress=None):
                     guard_status(stops[0])
 
             page.on('response', observe)
+            page.on('request', activity.request)
+            page.on('requestfinished', activity.finished)
+            page.on('requestfailed', activity.finished)
             phase('initial_navigation')
             initial = page.goto(URL, wait_until='domcontentloaded', timeout=TIMEOUT)
             require(initial is not None, 'Missing initial response')
@@ -96,6 +101,10 @@ def run_collection(*, permitted=False, headless=False, progress=None):
             expect(page.get_by_label(SIZE_LABEL, exact=True)).to_have_value('30', timeout=TIMEOUT)
             expect(page.locator(PRIMARY_TITLE_SELECTOR)).to_have_count(30, timeout=TIMEOUT)
             check_stopped()
+            phase('initial_settle')
+            readiness = wait_initial_ready(page, activity, check_stopped=check_stopped,
+                                           timeout=TIMEOUT)
+            phase('initial_ready')
 
             def transition(action, key):
                 check_stopped()
@@ -143,8 +152,15 @@ def run_collection(*, permitted=False, headless=False, progress=None):
                 except PlaywrightTimeout as exc:
                     check_stopped()
                     details = json.dumps(trace.summary(), ensure_ascii=True, sort_keys=True)
+                    try:
+                        snapshot = ui_snapshot(page)
+                    except Exception:
+                        snapshot = {'unavailable': True}
+                    check_stopped()
+                    state = json.dumps({**snapshot, **activity.summary()},
+                                       ensure_ascii=True, sort_keys=True)
                     raise CatalogSchemaError(
-                        f'{label}: timeout at {stage}; catalog_events={details}') from exc
+                        f'{label}: timeout at {stage}; catalog_events={details}; ui_state={state}') from exc
                 finally:
                     page.remove_listener('request', trace.request)
                     page.remove_listener('response', trace.response)
@@ -154,6 +170,7 @@ def run_collection(*, permitted=False, headless=False, progress=None):
             check_stopped()
             phase('collection_complete')
             return {'category': SPEC.name, 'best_page_cap': SPEC.best_page_cap,
+                    'initial_readiness': readiness,
                     'actions': actions, 'raw_rows': preview.raw_rows,
                     'unique_rows': len(preview.rows),
                     'new_best_overlap': preview.new_best_overlap,

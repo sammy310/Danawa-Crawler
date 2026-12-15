@@ -256,3 +256,15 @@ page2 진단은 필요할 경우 목록 하단으로 한 번 스크롤하고 현
 
     git pull --ff-only
     python danawa_browser_collection.py --confirm-permitted
+
+
+### DC-14B-3B-3: 초기 화면 준비 상태 검증
+
+사용자 실행에서 초기 NEW 30 전환이 간헐적으로 실패했습니다. 상품 목록 요청은 식별되지 않았고 BEST 부가 정보 요청 형태를 포함한 보조 POST 3개만 HTTP 200으로 반환되었습니다. 초기 이벤트 처리 준비 부족은 가설이며 확정 원인이 아닙니다.
+
+연속 미리보기에서 초기 DOM 검증 후 document.readyState=complete, BEST 30개 화면, 일반 제목 30개, 최소 1.5초 안정화 및 목록 POST 종료 후 0.75초 정숙 조건을 모두 만족해야 첫 조작을 시작합니다. 목록 요청 추적은 최초 진입 이전에 등록합니다. 제한 시간 20초를 넘기면 클릭 없이 종료합니다. 이 조건은 hydration의 직접 검증이 아닙니다. 시간 초과 시 선택 정렬, 표시 개수, 일반 제목 수, 문서 상태 및 요청 수만 추가 보고합니다. 재시도, 요청 재생, 접근 거부 완화는 하지 않습니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --confirm-permitted
+
+CPU 두 BEST 페이지, 최대 네 번 UI 조작, 가격 이력 미기록 정책은 유지합니다. 실제 사이트에서 안정화가 효과적인지는 아직 미검증입니다.
