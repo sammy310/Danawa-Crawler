@@ -244,3 +244,15 @@ page2 진단은 필요할 경우 목록 하단으로 한 번 스크롤하고 현
     python danawa_browser_collection.py --confirm-permitted
 
 성공 시 페이지별 결과와 raw_rows, unique_rows, new_best_overlap, elapsed_seconds만 보고합니다. 실제 연속 90개 페이지 조작, NEW에서 BEST 복귀, 운영 환경의 접근 가능 여부는 아직 검증되지 않았습니다.
+
+
+### DC-14B-3B-3: 중복 상태 방문 제거
+
+실제 연속 진단에서 BEST 90개 및 NEW 90개는 성공했지만 BEST 90개 재방문 시 일치 응답 없이 시간 초과되었습니다. 프런트엔드 캐시 재사용 가능성이 있으나 실제 화면 상태 또는 캐시 사용은 확인되지 않았습니다.
+
+기존 준비 순서(BEST 90 → NEW 90 → BEST 90 → BEST 2)를 NEW 30(준비) → NEW 90 → BEST 90 → BEST 2(90)로 교체합니다. 동일 PageKey를 의도적으로 재방문하지 않으며 이전 관측을 새 응답인 것처럼 사용하지 않습니다. 준비 데이터는 병합에서 제외합니다. 각 조작은 카테고리/정렬/페이지/표시 개수와 응답 및 DOM 일치를 검증하고, 단계 로그에 정렬/페이지/크기를 명시합니다. 결과의 actions에는 included_in_preview 및 누적 elapsed_seconds를 추가합니다.
+
+최대 네 번 조작, CPU만, BEST 두 페이지 제한, 접근 거부 중단, 자동 재시도 및 가격 이력 기록 없음은 유지합니다. NEW 상태의 90개 변경 및 새로운 순서의 BEST 복귀는 실제 환경에서 아직 검증되지 않았습니다. 동일 실행을 허용된 환경에서 재검사해야 합니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --confirm-permitted

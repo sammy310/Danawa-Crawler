@@ -19,8 +19,9 @@ from danawa_catalog_collection import (CategorySpec, PageKey, checked_page,
 from danawa_rsc import CatalogSchemaError, require
 
 SPEC = CategorySpec('CPU', '112747', 2)
-WARMUP = PageKey('112747', 'BEST', 1, 90)
-PLAN = (PageKey('112747', 'NEW', 1, 90), WARMUP,
+WARMUP = PageKey('112747', 'NEW', 1, 30)
+PLAN = (PageKey('112747', 'NEW', 1, 90),
+        PageKey('112747', 'BEST', 1, 90),
         PageKey('112747', 'BEST', 2, 90))
 
 
@@ -41,10 +42,10 @@ class BrowserPageProvider:
             require(self.index < len(PLAN) and key == PLAN[self.index],
                     'Unsupported or out-of-order browser collection key')
             if self.index == 0:
-                warmup = self.transition('size90', WARMUP)
-                require(warmup.key == WARMUP and warmup.page.page == 1
-                        and warmup.page.page_size == 90, 'Invalid warmup observation')
-            action = ('new', 'best', 'page2')[self.index]
+                warmup = self.transition('new', WARMUP)
+                require(warmup.key == WARMUP and warmup.page.page == WARMUP.page
+                        and warmup.page.page_size == WARMUP.size, 'Invalid warmup observation')
+            action = ('size90', 'best', 'page2')[self.index]
             result = self.transition(action, key)
             require(result.key == key and result.page.page == key.page
                     and result.page.page_size == key.size, 'Wrong browser observation')
@@ -98,8 +99,9 @@ def run_collection(*, permitted=False, headless=False, progress=None):
 
             def transition(action, key):
                 check_stopped()
+                label = f'{action}:{key.sort}:{key.page}:{key.size}'
                 require(len(actions) < 4, 'Browser action budget exhausted')
-                phase(f'{action}:prepare')
+                phase(f'{label}:prepare')
                 if action == 'page2':
                     prepare_pagination(page, check_stopped=check_stopped, timeout=TIMEOUT)
                 check_stopped()
@@ -109,7 +111,7 @@ def run_collection(*, permitted=False, headless=False, progress=None):
                 page.on('requestfailed', trace.failed)
                 stage = 'ui_click'
                 try:
-                    phase(f'{action}:{stage}')
+                    phase(f'{label}:{stage}')
                     with page.expect_response(lambda r: is_target_response(r, key),
                                               timeout=TIMEOUT) as info:
                         if action == 'best':
@@ -117,13 +119,13 @@ def run_collection(*, permitted=False, headless=False, progress=None):
                         else:
                             apply_action(page, action)
                         stage = 'response_wait'
-                        phase(f'{action}:{stage}')
+                        phase(f'{label}:{stage}')
                     check_stopped()
-                    phase(f'{action}:decode')
+                    phase(f'{label}:decode')
                     obs = decode_observation(info.value, key)
                     check_stopped()
                     stage = 'dom_parity'
-                    phase(f'{action}:{stage}')
+                    phase(f'{label}:{stage}')
                     wait_for_catalog_dom(page, key.sort, key.size,
                                          [p.code for p in obs.page.products],
                                          timeout=TIMEOUT,
@@ -134,13 +136,15 @@ def run_collection(*, permitted=False, headless=False, progress=None):
                                     'size': key.size, 'products': len(obs.page.products),
                                     'total_count': obs.page.total_count,
                                     'total_pages': obs.page.total_pages,
+                                    'included_in_preview': key in PLAN,
+                                    'elapsed_seconds': round(monotonic() - started, 3),
                                     'events': trace.summary()})
                     return obs
                 except PlaywrightTimeout as exc:
                     check_stopped()
                     details = json.dumps(trace.summary(), ensure_ascii=True, sort_keys=True)
                     raise CatalogSchemaError(
-                        f'{action}: timeout at {stage}; catalog_events={details}') from exc
+                        f'{label}: timeout at {stage}; catalog_events={details}') from exc
                 finally:
                     page.remove_listener('request', trace.request)
                     page.remove_listener('response', trace.response)
