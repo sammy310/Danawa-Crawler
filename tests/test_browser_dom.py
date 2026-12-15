@@ -1,7 +1,8 @@
 """Optional offline Chromium fixture; no navigation or real HTTP requests."""
 import os
 import unittest
-from danawa_browser_readiness import CatalogActivity, MIN_SETTLE, wait_initial_ready
+from danawa_browser_readiness import (CatalogActivity, MIN_SETTLE, ui_snapshot,
+                                      wait_initial_ready)
 
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
                                   catalog_bottom_snapshot, prepare_pagination)
@@ -184,7 +185,8 @@ class BrowserDomFixtureTests(unittest.TestCase):
                 try:
                     page = context.new_page()
                     page.route('**/*', lambda route: route.abort())
-                    page.set_content('''<button role="tab" aria-selected="true">인기상품순</button>
+                    page.set_content('''<base href="https://prod.danawa.com/">
+                      <button role="tab" aria-selected="true">인기상품순</button>
                       <button role="tab" aria-selected="false" id="new">신상품순</button>
                       <select aria-label="페이지당 아이템 개수"><option>30</option></select>
                       <section id="productListArea"><div class="dnw-product-list"></div></section>
@@ -196,15 +198,26 @@ class BrowserDomFixtureTests(unittest.TestCase):
                           + '<a href="/info/?pcode=' + (i+1) + '">Product</a>'
                           + '</div></div></div></div>').join('');
                       setTimeout(() => {
+                        const list = document.querySelector('.dnw-product-list');
+                        for (let i=31; i<=42; i++) {
+                          const item = list.firstElementChild.cloneNode(true);
+                          item.querySelector('a').href = '/info/?pcode=' + i;
+                          list.insertBefore(item, list.children[1]);
+                        }
                         document.querySelector('#new').onclick = () => {
                           document.querySelector('[aria-selected="true"]').setAttribute('aria-selected','false');
                           document.querySelector('#new').setAttribute('aria-selected','true');
                         };
                       }, 800);
                       </script>''')
-                    state = wait_initial_ready(page, CatalogActivity(),
+                    baseline = tuple(map(str, range(1, 31)))
+                    state = wait_initial_ready(page, CatalogActivity(), baseline_ids=baseline,
                                                check_stopped=lambda: None, timeout=5000)
-                    self.assertEqual(state['primary_titles'], 30)
+                    self.assertEqual(state['primary_titles'], 42)
+                    self.assertEqual(state['extra_titles'], 12)
+                    self.assertTrue(state['baseline_order_verified'])
+                    page.evaluate("document.querySelector('.dnw-product-list').appendChild(document.querySelector('.dnw-product-list').firstElementChild.cloneNode(true))")
+                    self.assertFalse(ui_snapshot(page, baseline)['baseline_order_verified'])
                     self.assertGreaterEqual(state['stable_ui_seconds'], MIN_SETTLE)
                     apply_action(page, 'new')
                     self.assertEqual(page.get_by_role('tab', name='신상품순').get_attribute(

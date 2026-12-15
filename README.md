@@ -278,3 +278,15 @@ CPU 두 BEST 페이지, 최대 네 번 UI 조작, 가격 이력 미기록 정책
 
     git pull --ff-only
     python danawa_browser_collection.py --confirm-permitted
+
+
+### DC-14B-3B-3: 초기 HTML 상품 ID 기반 준비 검증
+
+실제 초기 준비 로그는 문서 complete, 목록 POST 3개 종료, 네트워크 정숙, NEW 탭 활성화, BEST/30 상태였지만 primary_titles=42로 실패했습니다. 최초 CPU_INITIAL.har를 재검사하여 기존 직계 제목 선택자가 30개 고유 ID를 반환함을 확인했습니다. 이후 추가된 12개 요소의 유형은 확인되지 않았습니다.
+
+연속 수집은 같은 실행의 최초 HTTP HTML에서 정확히 30개 고유 대표 ID를 추출합니다. 렌더링 이후에는 최초 ID가 각각 한 번씩 동일한 상대 순서로 남아 있는지를 초기 준비에만 사용합니다. 추가 ID 수를 보고하며 원본 누락, 중복, 순서 변경은 실패합니다. 초기 DOM의 전체 제목 수가 30이어야 한다는 경쟁 조건을 제거합니다. 이 준비 단계는 상품 데이터를 저장하거나 검증된 수집 응답을 대체하지 않습니다. 실제 조작 이후의 기존 엄격한 전체 ID 개수/순서 검증은 유지됩니다. 합성 fixture는 12개 직접 자식이 중간 삽입되는 상황과 원본 ID 중복을 검사합니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --confirm-permitted
+
+실제 추가 요소의 구조 및 연속 수집 성공은 아직 검증되지 않았습니다.

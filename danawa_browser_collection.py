@@ -17,7 +17,8 @@ from danawa_browser_steps import (apply_action, prepare_pagination, wait_for_cat
 from danawa_catalog_collection import (CategorySpec, PageKey, checked_page,
                                        collect_category)
 from danawa_rsc import CatalogSchemaError, require
-from danawa_browser_readiness import CatalogActivity, ui_snapshot, wait_initial_ready
+from danawa_browser_readiness import (CatalogActivity, initial_catalog_ids, ui_snapshot,
+                                      wait_initial_ready)
 
 SPEC = CategorySpec('CPU', '112747', 2)
 WARMUP = PageKey('112747', 'NEW', 1, 30)
@@ -99,10 +100,11 @@ def run_collection(*, permitted=False, headless=False, progress=None):
             expect(page.get_by_role('tab', name=SORT_LABELS['BEST'], exact=True)).to_have_attribute(
                 'aria-selected', 'true', timeout=TIMEOUT)
             expect(page.get_by_label(SIZE_LABEL, exact=True)).to_have_value('30', timeout=TIMEOUT)
-            expect(page.locator(PRIMARY_TITLE_SELECTOR)).to_have_count(30, timeout=TIMEOUT)
+            baseline_ids = initial_catalog_ids(initial.text())
             check_stopped()
             phase('initial_settle')
-            readiness = wait_initial_ready(page, activity, check_stopped=check_stopped,
+            readiness = wait_initial_ready(page, activity, baseline_ids=baseline_ids,
+                                           check_stopped=check_stopped,
                                            timeout=TIMEOUT)
             phase('initial_ready')
 

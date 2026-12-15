@@ -1,7 +1,7 @@
 import unittest
 
 from danawa_browser_readiness import (CatalogActivity, QUIET_SECONDS, MIN_SETTLE,
-                                      MAX_QUIET_GRACE, wait_initial_ready)
+                                      MAX_QUIET_GRACE, initial_catalog_ids, wait_initial_ready)
 from danawa_rsc import CatalogSchemaError
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -39,12 +39,12 @@ class BrowserReadinessTests(unittest.TestCase):
 
     def test_interactive_document_with_stable_ui_and_quiet(self):
         state = {'document_ready': 'interactive', 'selected_sort': ['인기상품순'],
-                 'page_size': ['30'], 'primary_titles': 30, 'new_control_ready': True}
+                 'page_size': ['30'], 'primary_titles': 42, 'baseline_order_verified': True, 'new_control_ready': True}
         now = [0.0]
         activity = CatalogActivity(clock=lambda: now[0])
         page = SimpleNamespace(wait_for_timeout=lambda ms: now.__setitem__(0, now[0] + ms/1000))
         with patch('danawa_browser_readiness.ui_snapshot', return_value=state):
-            result = wait_initial_ready(page, activity, check_stopped=lambda: None,
+            result = wait_initial_ready(page, activity, baseline_ids=tuple(map(str, range(1, 31))), check_stopped=lambda: None,
                                         clock=lambda: now[0], timeout=10000)
         self.assertEqual(result['readiness_basis'], 'stable_ui_and_quiet')
         self.assertGreaterEqual(result['stable_ui_seconds'], MIN_SETTLE)
@@ -58,9 +58,9 @@ class BrowserReadinessTests(unittest.TestCase):
         activity.request(Request())
         page = SimpleNamespace(wait_for_timeout=lambda ms: now.__setitem__(0, now[0] + ms/1000))
         state = {'document_ready': 'interactive', 'selected_sort': ['인기상품순'],
-                 'page_size': ['30'], 'primary_titles': 30, 'new_control_ready': True}
+                 'page_size': ['30'], 'primary_titles': 42, 'baseline_order_verified': True, 'new_control_ready': True}
         with patch('danawa_browser_readiness.ui_snapshot', return_value=state):
-            result = wait_initial_ready(page, activity, check_stopped=lambda: None,
+            result = wait_initial_ready(page, activity, baseline_ids=tuple(map(str, range(1, 31))), check_stopped=lambda: None,
                                         clock=lambda: now[0], timeout=10000)
         self.assertEqual(result['readiness_basis'], 'stable_ui_after_auxiliary_grace')
         self.assertEqual(result['catalog_requests_pending'], 1)
@@ -71,10 +71,10 @@ class BrowserReadinessTests(unittest.TestCase):
         activity = CatalogActivity(clock=lambda: now[0])
         page = SimpleNamespace(wait_for_timeout=lambda ms: now.__setitem__(0, now[0] + ms/1000))
         state = {'document_ready': 'complete', 'selected_sort': ['인기상품순'],
-                 'page_size': ['30'], 'primary_titles': 30, 'new_control_ready': False}
+                 'page_size': ['30'], 'primary_titles': 42, 'baseline_order_verified': True, 'new_control_ready': False}
         with patch('danawa_browser_readiness.ui_snapshot', return_value=state):
             with self.assertRaisesRegex(CatalogSchemaError, '"new_control_ready": false'):
-                wait_initial_ready(page, activity, check_stopped=lambda: None,
+                wait_initial_ready(page, activity, baseline_ids=tuple(map(str, range(1, 31))), check_stopped=lambda: None,
                                    clock=lambda: now[0], timeout=5000)
 
     def test_denial_check_is_not_waived_by_grace(self):
@@ -82,11 +82,37 @@ class BrowserReadinessTests(unittest.TestCase):
         activity = CatalogActivity(clock=lambda: now[0])
         page = SimpleNamespace(wait_for_timeout=lambda ms: now.__setitem__(0, now[0] + ms/1000))
         state = {'document_ready': 'interactive', 'selected_sort': ['인기상품순'],
-                 'page_size': ['30'], 'primary_titles': 30, 'new_control_ready': True}
+                 'page_size': ['30'], 'primary_titles': 42, 'baseline_order_verified': True, 'new_control_ready': True}
         def stop():
             if now[0] >= 1:
                 raise CatalogSchemaError('HTTP 403')
         with patch('danawa_browser_readiness.ui_snapshot', return_value=state):
             with self.assertRaisesRegex(CatalogSchemaError, 'HTTP 403'):
-                wait_initial_ready(page, activity, check_stopped=stop,
+                wait_initial_ready(page, activity, baseline_ids=tuple(map(str, range(1, 31))), check_stopped=stop,
                                    clock=lambda: now[0], timeout=5000)
+
+
+    def test_initial_html_ids_reject_duplicate_or_incomplete_baseline(self):
+        def markup(ids):
+            return '<section id="productListArea"><div class="dnw-product-list">' + ''.join(
+                '<div class="dnw-catalog-item"><div class="dnw-product-list-item">'
+                '<div class="dnw-product-info"><div data-testid="ProductListTitle">'
+                f'<a href="/info/?pcode={i}">Product</a></div></div></div></div>'
+                for i in ids) + '</div></section>'
+        self.assertEqual(initial_catalog_ids(markup(range(1, 31))),
+                         tuple(map(str, range(1, 31))))
+        for ids in (range(1, 30), [1] * 30, range(1, 43)):
+            with self.assertRaises(CatalogSchemaError):
+                initial_catalog_ids(markup(ids))
+
+    def test_wrong_baseline_order_remains_unready(self):
+        now = [0.0]
+        activity = CatalogActivity(clock=lambda: now[0])
+        page = SimpleNamespace(wait_for_timeout=lambda ms: now.__setitem__(0, now[0] + ms/1000))
+        state = {'document_ready': 'complete', 'selected_sort': ['인기상품순'],
+                 'page_size': ['30'], 'primary_titles': 42, 'new_control_ready': True,
+                 'baseline_order_verified': False}
+        with patch('danawa_browser_readiness.ui_snapshot', return_value=state):
+            with self.assertRaisesRegex(CatalogSchemaError, '"baseline_order_verified": false'):
+                wait_initial_ready(page, activity, baseline_ids=tuple(map(str, range(1, 31))),
+                                   check_stopped=lambda: None, clock=lambda: now[0], timeout=5000)
