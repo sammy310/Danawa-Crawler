@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from danawa_browser_probe import (URL, ProbeStopped, decode_observation,
+from danawa_browser_probe import (URL, ActionTrace, ProbeStopped, decode_observation,
                                   expected_key, guard_status, is_target_response, run_probe)
 from danawa_rsc import CatalogSchemaError
 from test_rsc_catalog import item, source
@@ -88,3 +88,33 @@ class BrowserProbeTests(unittest.TestCase):
         r.body = lambda: b'\xff'
         with self.assertRaisesRegex(CatalogSchemaError, 'Invalid UTF-8 response bytes at offset 0'):
             decode_observation(r, expected_key('new'))
+
+
+    def test_trace_distinguishes_matched_other_and_unrecognized(self):
+        trace = ActionTrace(expected_key('new'))
+        matching = response()
+        other = response(sort='BEST')
+        unknown = response()
+        unknown.request.post_data = 'private-unrecognized-payload'
+        for r in (matching, other, unknown):
+            trace.request(r.request)
+            trace.response(r)
+        trace.failed(matching.request)
+        trace.request(response(url='https://example.org/list/?cate=112747').request)
+        self.assertEqual(trace.summary(), {'counts': {
+            'request_matched': 1, 'request_other_key': 1, 'request_unrecognized': 1,
+            'response_matched': 1, 'response_other_key': 1, 'response_unrecognized': 1,
+            'failed_matched': 1}, 'http_statuses': {200: 3}})
+        self.assertNotIn('private-unrecognized-payload', str(trace.summary()))
+
+    def test_trace_records_refusal_and_ignores_non_post(self):
+        trace = ActionTrace(expected_key('new'))
+        denied = response(status=403)
+        trace.request(denied.request)
+        trace.response(denied)
+        get = response()
+        get.request.method = 'GET'
+        trace.request(get.request)
+        trace.response(get)
+        self.assertEqual(trace.summary(), {'counts': {
+            'request_matched': 1, 'response_matched': 1}, 'http_statuses': {403: 1}})

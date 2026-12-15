@@ -8,6 +8,7 @@ import json
 import sys
 from time import monotonic
 from urllib.parse import urlsplit
+from collections import Counter
 
 from danawa_catalog_collection import PageKey, PageObservation, category_id, request_key
 from danawa_document_audit import inspect_document
@@ -56,6 +57,45 @@ def is_target_response(response, key):
     return actual == key
 
 
+class ActionTrace:
+    """Bounded, sanitized event counters for one ordinary UI interaction."""
+
+    def __init__(self, key):
+        self.key = key
+        self.counts = Counter()
+        self.statuses = Counter()
+
+    def classify(self, req):
+        if not same_catalog(req.url) or req.method != 'POST':
+            return None
+        try:
+            actual = request_key({'method': req.method, 'url': req.url,
+                                  'postData': {'text': req.post_data}})
+        except (ValueError, TypeError, AttributeError):
+            return 'unrecognized'
+        return 'matched' if actual == self.key else 'other_key'
+
+    def request(self, req):
+        kind = self.classify(req)
+        if kind:
+            self.counts['request_' + kind] += 1
+
+    def response(self, response):
+        kind = self.classify(response.request)
+        if kind:
+            self.counts['response_' + kind] += 1
+            self.statuses[response.status] += 1
+
+    def failed(self, req):
+        kind = self.classify(req)
+        if kind:
+            self.counts['failed_' + kind] += 1
+
+    def summary(self):
+        return {'counts': dict(sorted(self.counts.items())),
+                'http_statuses': dict(sorted(self.statuses.items()))}
+
+
 def decode_observation(response, key):
     guard_status(response.status)
     require(is_target_response(response, key), 'Unmatched catalog response')
@@ -98,7 +138,7 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
 
     phase('browser_start')
     # Optional dependency, intentionally separate from the production runner.
-    from playwright.sync_api import sync_playwright, expect
+    from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeout
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=headless)
@@ -107,17 +147,31 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
             page = context.new_page()
             page.set_default_timeout(TIMEOUT)
             stops = []
+            trace = ActionTrace(key)
+            tracing = False
 
             def observe(response):
                 # Fail conservatively on explicit denial from the catalog host.
                 if urlsplit(response.url).hostname == 'prod.danawa.com' and response.status in DENIAL:
                     stops.append(response.status)
+                if tracing:
+                    trace.response(response)
+
+            def observe_request(req):
+                if tracing:
+                    trace.request(req)
+
+            def observe_failed(req):
+                if tracing:
+                    trace.failed(req)
 
             def check_stopped():
                 if stops:
                     guard_status(stops[0])
 
             page.on('response', observe)
+            page.on('request', observe_request)
+            page.on('requestfailed', observe_failed)
             phase('initial_navigation')
             initial = page.goto(URL, wait_until='domcontentloaded', timeout=TIMEOUT)
             require(initial is not None, 'Missing initial document response')
@@ -137,10 +191,24 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
                     and before['catalog_unique_representative_ids'] == 30,
                     'Initial DOM does not match observed baseline')
             check_stopped()
-            phase('ui_action')
-            with page.expect_response(lambda response: is_target_response(response, key), timeout=TIMEOUT) as info:
-                apply_action(page, action)
-            check_stopped()
+            # Register listeners before the single click. A timeout is not
+            # permission to retry or relax request validation.
+            tracing = True
+            action_stage = 'ui_click'
+            try:
+                phase(action_stage)
+                with page.expect_response(lambda response: is_target_response(response, key), timeout=TIMEOUT) as info:
+                    apply_action(page, action)
+                    action_stage = 'response_wait'
+                    phase(action_stage)
+                check_stopped()
+            except PlaywrightTimeout as exc:
+                check_stopped()
+                details = json.dumps(trace.summary(), ensure_ascii=True, sort_keys=True)
+                raise CatalogSchemaError(
+                    f'Timeout at {action_stage}; catalog_events={details}') from exc
+            finally:
+                tracing = False
             phase('response_decode')
             observation = decode_observation(info.value, key)
             check_stopped()
@@ -158,7 +226,8 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
                     'total_pages': observation.page.total_pages,
                     'initial_dom_products': before['catalog_product_candidates'],
                     'dom_order_verified': True, 'history_written': False, 'production_ready': False,
-                    'elapsed_seconds': round(monotonic() - started, 3)}
+                    'elapsed_seconds': round(monotonic() - started, 3),
+                    'catalog_events': trace.summary()}
         finally:
             browser.close()
 

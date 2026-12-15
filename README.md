@@ -178,3 +178,13 @@ CPU_INITIAL.har의 원본 HTML 재검사 결과: 정렬 role=tab 및 aria-select
     python danawa_browser_probe.py --action new --confirm-permitted
 
 운영 수집 및 가격 이력은 수정하지 않습니다.
+
+
+### DC-14B-3B-5: 온라인 UI 조작 시간 초과 진단
+
+두 번째 사용자 실행은 initial_dom 이후 1.984초에 ui_action에 진입했지만 response_decode 이전 TimeoutError로 중단되었습니다. 이 실행으로 인코딩 수정 성공 여부를 판단할 수 없습니다. 클릭/응답 대기 단계를 ui_click 및 response_wait로 분리하고, 조작 중 CPU 목록 POST의 요청/응답/실패 개수 및 HTTP 상태를 집계합니다. 일치하는 요청, 다른 페이지 키 및 기존 규격으로 해석할 수 없는 요청을 구분합니다. 원문 요청/헤더/쿠키/응답은 출력하지 않습니다. 접근 거부 및 기존 엄격한 요청 검증은 유지하며 시간 초과 후 자동 재시도하지 않습니다.
+
+    git pull --ff-only
+    python danawa_browser_probe.py --action new --confirm-permitted
+
+Timeout at ui_click은 UI 조작 자체가 반환되지 않았음을, Timeout at response_wait는 조작이 반환됐지만 일치 응답이 제한 시간 내 확인되지 않았음을 나타냅니다. 이벤트 카운터는 실제 요청 발생 여부와 규격 차이의 진단 근거이며 서버 장애나 hydration 상태를 단정하지 않습니다.
