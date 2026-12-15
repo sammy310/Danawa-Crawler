@@ -12,8 +12,8 @@ def apply_action(page, action):
         page.get_by_role('tab', name=SORT_LABELS['NEW'], exact=True).click()
     elif action == 'size90':
         page.get_by_label(SIZE_LABEL, exact=True).select_option('90')
-    elif action == 'page2':
-        page.get_by_role('button', name='페이지 2', exact=True).click()
+    elif action in ('page2', 'page3', 'page4'):
+        page.get_by_role('button', name=f'페이지 {action[-1]}', exact=True).click()
     else:
         raise ValueError('Unsupported browser action')
 
@@ -108,14 +108,17 @@ def catalog_bottom_snapshot(page, *, scroll=False):
     }''', arg=scroll)
 
 
-def prepare_pagination(page, *, check_stopped, timeout=20000):
+def prepare_pagination(page, *, check_stopped, timeout=20000, current_page=1, target_page=2):
     """Expose the observed pagination via one ordinary scroll, then wait."""
     from time import monotonic
     from danawa_rsc import require
-    current = page.get_by_role('button', name='페이지 1', exact=True)
-    target = page.get_by_role('button', name='페이지 2', exact=True)
+    require(type(current_page) is int and type(target_page) is int
+            and 1 <= current_page < target_page <= 4 and target_page == current_page + 1,
+            'Unsupported pagination transition')
+    current = page.get_by_role('button', name=f'페이지 {current_page}', exact=True)
+    target = page.get_by_role('button', name=f'페이지 {target_page}', exact=True)
     check_stopped()
-    if not target.is_visible():
+    if target.count() != 1 or not target.is_visible():
         require(catalog_bottom_snapshot(page, scroll=True)['found'],
                 'Catalog list boundary not found')
     deadline = monotonic() + timeout / 1000
@@ -123,7 +126,8 @@ def prepare_pagination(page, *, check_stopped, timeout=20000):
         check_stopped()
         if current.count() == 1 and target.count() == 1:
             if (current.is_visible() and target.is_visible() and target.is_enabled()
-                    and current.get_attribute('aria-current') == 'page'):
+                    and current.get_attribute('aria-current') == 'page'
+                    and target.get_attribute('aria-current') != 'page'):
                 check_stopped()
                 return
         require(monotonic() < deadline,

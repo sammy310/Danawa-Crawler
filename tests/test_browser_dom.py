@@ -226,3 +226,47 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     context.close()
             finally:
                 browser.close()
+
+
+    def test_sequential_page3_page4_controls_and_current_page(self):
+        from playwright.sync_api import sync_playwright, TimeoutError
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    page.set_content(HTML)
+                    page.evaluate('''() => {
+                        const second = document.querySelector('#second');
+                        for (const n of [3,4]) {
+                            const button = document.createElement('button');
+                            button.setAttribute('aria-label', '페이지 ' + n);
+                            button.textContent = n;
+                            second.parentNode.insertBefore(button, second.nextSibling);
+                            button.onclick = () => {
+                                document.querySelector('button[aria-current="page"]').removeAttribute('aria-current');
+                                button.setAttribute('aria-current','page');
+                                render([n*10,n*10+1]);
+                            };
+                        }
+                    }''')
+                    apply_action(page, 'page2')
+                    for n in (3,4):
+                        prepare_pagination(page, check_stopped=lambda: None,
+                                           current_page=n-1, target_page=n, timeout=3000)
+                        apply_action(page, f'page{n}')
+                        wait_for_catalog_dom(page, 'BEST', 30, [n*10,n*10+1],
+                                             page_number=n, timeout=3000)
+                        with self.assertRaises(TimeoutError):
+                            wait_for_catalog_dom(page, 'BEST', 30, [n*10,n*10+1],
+                                                 page_number=n-1, timeout=200)
+                finally:
+                    context.close()
+            finally:
+                browser.close()

@@ -1,8 +1,9 @@
 import unittest
 from unittest.mock import patch
 
-from danawa_browser_collection import BrowserPageProvider, PLAN, SPEC, WARMUP, run_collection
-from danawa_catalog_collection import collect_category, PageKey
+from danawa_browser_collection import (BrowserPageProvider, PLAN, SPEC, WARMUP,
+                                       plan_for, run_collection)
+from danawa_catalog_collection import collect_category, PageKey, CategorySpec
 from danawa_rsc import CatalogSchemaError
 from test_catalog_collection import observation
 
@@ -88,3 +89,48 @@ class BrowserCollectionTests(unittest.TestCase):
         with self.assertRaisesRegex(CatalogSchemaError, 'missing BEST response'):
             collect_category(SPEC, BrowserPageProvider(transition))
         self.assertEqual(calls, ['new', 'size90', 'best'])
+
+
+    def test_full_cpu_plan_uses_four_best_pages_without_revisiting(self):
+        calls = []
+        def transition(action, key):
+            calls.append((action, key))
+            start = 1 if key.sort == 'NEW' else 101 + (key.page - 1) * 90
+            return observation(key.sort, key.page, range(start, start + key.size),
+                               638, size=key.size)
+        spec = CategorySpec('CPU', '112747', 4)
+        preview = collect_category(spec, BrowserPageProvider(transition, best_pages=4))
+        self.assertEqual([a for a, _ in calls],
+                         ['new', 'size90', 'best', 'page2', 'page3', 'page4'])
+        self.assertEqual(tuple(k for _, k in calls), (WARMUP, *plan_for(4)))
+        self.assertEqual((preview.raw_rows, len(preview.rows)), (450, 450))
+
+    def test_full_plan_stops_at_last_actual_page(self):
+        calls = []
+        def transition(action, key):
+            calls.append(action)
+            start = (key.page - 1) * key.size + 1
+            return observation(key.sort, key.page,
+                               range(start, min(100, start + key.size - 1) + 1),
+                               100, size=key.size)
+        preview = collect_category(CategorySpec('CPU', '112747', 4),
+                                   BrowserPageProvider(transition, best_pages=4))
+        self.assertEqual(calls, ['new', 'size90', 'best', 'page2'])
+        self.assertEqual((preview.raw_rows, len(preview.rows)), (190, 100))
+
+    def test_full_plan_rejects_skipping_page(self):
+        def transition(action, key):
+            return observation(key.sort, key.page, range(1, key.size + 1),
+                               638, size=key.size)
+        provider = BrowserPageProvider(transition, best_pages=4)
+        provider.fetch(plan_for(4)[0])
+        provider.fetch(plan_for(4)[1])
+        with self.assertRaisesRegex(CatalogSchemaError, 'out-of-order'):
+            provider.fetch(plan_for(4)[3])
+        with self.assertRaisesRegex(CatalogSchemaError, 'already failed'):
+            provider.fetch(plan_for(4)[2])
+
+    def test_invalid_cap_rejected(self):
+        for cap in (0, 5, True):
+            with self.assertRaises(CatalogSchemaError):
+                plan_for(cap)

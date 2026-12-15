@@ -290,3 +290,15 @@ CPU 두 BEST 페이지, 최대 네 번 UI 조작, 가격 이력 미기록 정책
     python danawa_browser_collection.py --confirm-permitted
 
 실제 추가 요소의 구조 및 연속 수집 성공은 아직 검증되지 않았습니다.
+
+
+### DC-14B-3B-4: CPU 기존 수집 범위 검증
+
+사용자의 실제 연속 수집은 14.23초에 완료되었습니다. 초기 HTML 기준 30개 ID가 렌더링된 42개 제목 안에서 중복 없이 같은 상대적 순서로 유지되었고, NEW 30개 준비, NEW 90개, BEST 90개 1·2페이지가 모두 검증되었습니다. 병합 전후 270개, NEW/BEST 대표 ID 중복 0개였습니다. 단일 실행 결과이며 추가 제목 12개의 유형과 GitHub Actions 온라인 접근은 아직 확인되지 않았습니다.
+
+CPU의 기존 CrawlingCategory.csv 설정은 BEST 4페이지입니다. 기본 2페이지 미리보기는 유지하고 명시적 --best-pages 4로만 해당 범위를 검증할 수 있습니다. CPU 외 카테고리, 4페이지 초과 및 건너뛰기 이동은 지원하지 않습니다. 현재 페이지 n 및 다음 페이지 n+1의 접근성 이름/현재 페이지 상태를 확인하고 필요한 경우 목록 하단 스크롤 후 한 번 클릭합니다. 기존 응답 검증, 페이지별 정확한 DOM ID 순서, BEST 페이지 간 중복/총량 변화 검증과 NEW 우선 병합을 유지합니다. 실제 전체 페이지 수가 제한보다 작으면 자연 종료합니다. 최대 6회 UI 조작, 자동 재시도 없음, 가격 이력 미기록입니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --best-pages 4 --confirm-permitted
+
+모든 페이지가 90개이면 준비 관측 제외 450개 행을 병합합니다. 회귀 테스트로 4페이지 계획, 마지막 페이지 자연 종료, 건너뛰기/범위 거부, 3·4페이지 현재 표시를 검사합니다. Offline Browser Fixture는 readiness 모듈의 BeautifulSoup 의존성을 위해 기본 requirements.txt도 설치합니다. 신규 전체 범위의 온라인 성공은 미확인입니다.

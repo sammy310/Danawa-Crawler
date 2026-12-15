@@ -1,6 +1,6 @@
 """Bounded CPU-only browser collection preview, not a production crawler.
 
-One normal browser session, at most four UI actions. No replay, retries,
+One normal browser session, at most six UI actions. No replay, retries,
 identity changes, history writes or scheduled execution. Only run where
 ordinary browser automation and the proposed collection are permitted.
 """
@@ -13,18 +13,26 @@ from urllib.parse import urlsplit
 from danawa_browser_probe import (URL, TIMEOUT, DENIAL, ActionTrace, guard_status,
                                   same_catalog, is_target_response, decode_observation)
 from danawa_browser_steps import (apply_action, prepare_pagination, wait_for_catalog_dom,
-                                  SORT_LABELS, SIZE_LABEL, PRIMARY_TITLE_SELECTOR)
-from danawa_catalog_collection import (CategorySpec, PageKey, checked_page,
-                                       collect_category)
+                                  SORT_LABELS, SIZE_LABEL)
+from danawa_catalog_collection import (CategorySpec, PageKey, collect_category,
+                                       read_categories)
 from danawa_rsc import CatalogSchemaError, require
 from danawa_browser_readiness import (CatalogActivity, initial_catalog_ids, ui_snapshot,
                                       wait_initial_ready)
 
 SPEC = CategorySpec('CPU', '112747', 2)
 WARMUP = PageKey('112747', 'NEW', 1, 30)
-PLAN = (PageKey('112747', 'NEW', 1, 90),
-        PageKey('112747', 'BEST', 1, 90),
-        PageKey('112747', 'BEST', 2, 90))
+MAX_BEST_PAGES = 4
+
+
+def plan_for(best_pages):
+    require(type(best_pages) is int and 1 <= best_pages <= MAX_BEST_PAGES,
+            'CPU preview supports only 1 through 4 BEST pages')
+    return (PageKey('112747', 'NEW', 1, 90),
+            *(PageKey('112747', 'BEST', n, 90) for n in range(1, best_pages + 1)))
+
+
+PLAN = plan_for(SPEC.best_page_cap)
 
 
 class BrowserPageProvider:
@@ -33,21 +41,23 @@ class BrowserPageProvider:
     A failed action permanently invalidates this instance. No cached warmup
     data is substituted for a later BEST observation.
     """
-    def __init__(self, transition):
+    def __init__(self, transition, *, best_pages=SPEC.best_page_cap):
         self.transition = transition
+        self.plan = plan_for(best_pages)
         self.index = 0
         self.failed = False
 
     def fetch(self, key):
         require(not self.failed, 'Browser provider already failed')
         try:
-            require(self.index < len(PLAN) and key == PLAN[self.index],
+            require(self.index < len(self.plan) and key == self.plan[self.index],
                     'Unsupported or out-of-order browser collection key')
             if self.index == 0:
                 warmup = self.transition('new', WARMUP)
                 require(warmup.key == WARMUP and warmup.page.page == WARMUP.page
                         and warmup.page.page_size == WARMUP.size, 'Invalid warmup observation')
-            action = ('size90', 'best', 'page2')[self.index]
+            action = ('size90' if self.index == 0 else 'best' if self.index == 1
+                      else f'page{key.page}')
             result = self.transition(action, key)
             require(result.key == key and result.page.page == key.page
                     and result.page.page_size == key.size, 'Wrong browser observation')
@@ -58,8 +68,14 @@ class BrowserPageProvider:
             raise
 
 
-def run_collection(*, permitted=False, headless=False, progress=None):
+def run_collection(*, permitted=False, headless=False, progress=None,
+                   best_pages=SPEC.best_page_cap):
     require(permitted is True, 'Confirm permitted browser collection before running')
+    plan = plan_for(best_pages)
+    configured = read_categories('CrawlingCategory.csv')['CPU']
+    require(configured.category_id == SPEC.category_id and best_pages <= configured.best_page_cap,
+            'Preview exceeds configured CPU collection scope')
+    spec = CategorySpec(configured.name, configured.category_id, best_pages)
     from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeout
 
     started = monotonic()
@@ -111,10 +127,11 @@ def run_collection(*, permitted=False, headless=False, progress=None):
             def transition(action, key):
                 check_stopped()
                 label = f'{action}:{key.sort}:{key.page}:{key.size}'
-                require(len(actions) < 4, 'Browser action budget exhausted')
+                require(len(actions) < len(plan) + 1, 'Browser action budget exhausted')
                 phase(f'{label}:prepare')
-                if action == 'page2':
-                    prepare_pagination(page, check_stopped=check_stopped, timeout=TIMEOUT)
+                if key.page > 1:
+                    prepare_pagination(page, check_stopped=check_stopped, timeout=TIMEOUT,
+                                       current_page=key.page - 1, target_page=key.page)
                 check_stopped()
                 trace = ActionTrace(key)
                 page.on('request', trace.request)
@@ -140,14 +157,14 @@ def run_collection(*, permitted=False, headless=False, progress=None):
                     wait_for_catalog_dom(page, key.sort, key.size,
                                          [p.code for p in obs.page.products],
                                          timeout=TIMEOUT,
-                                         page_number=key.page if action == 'page2' else None)
+                                         page_number=key.page if key.page > 1 else None)
                     check_stopped()
                     require(same_catalog(page.url), 'Unexpected navigation after interaction')
                     actions.append({'action': action, 'sort': key.sort, 'page': key.page,
                                     'size': key.size, 'products': len(obs.page.products),
                                     'total_count': obs.page.total_count,
                                     'total_pages': obs.page.total_pages,
-                                    'included_in_preview': key in PLAN,
+                                    'included_in_preview': key in plan,
                                     'elapsed_seconds': round(monotonic() - started, 3),
                                     'events': trace.summary()})
                     return obs
@@ -168,10 +185,11 @@ def run_collection(*, permitted=False, headless=False, progress=None):
                     page.remove_listener('response', trace.response)
                     page.remove_listener('requestfailed', trace.failed)
 
-            preview = collect_category(SPEC, BrowserPageProvider(transition))
+            preview = collect_category(spec, BrowserPageProvider(transition, best_pages=best_pages))
             check_stopped()
             phase('collection_complete')
-            return {'category': SPEC.name, 'best_page_cap': SPEC.best_page_cap,
+            return {'category': spec.name, 'best_page_cap': spec.best_page_cap,
+                    'configured_best_page_cap': configured.best_page_cap,
                     'initial_readiness': readiness,
                     'actions': actions, 'raw_rows': preview.raw_rows,
                     'unique_rows': len(preview.rows),
@@ -188,11 +206,15 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--confirm-permitted', action='store_true')
     cli.add_argument('--headless', action='store_true')
+    cli.add_argument('--best-pages', type=int, choices=range(1, MAX_BEST_PAGES + 1),
+                     default=SPEC.best_page_cap,
+                     help='CPU-only BEST page cap (default: 2; configured full plan: 4)')
     args = cli.parse_args()
     if not args.confirm_permitted:
         cli.error('Confirm permitted browser collection; no browser was started')
     try:
         result = run_collection(permitted=True, headless=args.headless,
+                                best_pages=args.best_pages,
                                 progress=lambda name, seconds: print(
                                     f'Phase: {name} ({seconds:.3f}s)', file=sys.stderr, flush=True))
         print(json.dumps(result, ensure_ascii=False, indent=2))
