@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from danawa_browser_probe import (URL, TIMEOUT, DENIAL, ActionTrace, guard_status,
                                   same_catalog, is_target_response, decode_observation)
 from danawa_browser_steps import (apply_action, prepare_pagination, wait_for_catalog_dom,
+                                  catalog_dom_report,
                                   SORT_LABELS, SIZE_LABEL)
 from danawa_catalog_collection import (CategorySpec, PageKey, collect_category,
                                        read_categories)
@@ -138,6 +139,7 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                 page.on('response', trace.response)
                 page.on('requestfailed', trace.failed)
                 stage = 'ui_click'
+                expected_ids = None
                 try:
                     phase(f'{label}:{stage}')
                     with page.expect_response(lambda r: is_target_response(r, key),
@@ -154,10 +156,11 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                     check_stopped()
                     stage = 'dom_parity'
                     phase(f'{label}:{stage}')
-                    wait_for_catalog_dom(page, key.sort, key.size,
-                                         [p.code for p in obs.page.products],
-                                         timeout=TIMEOUT,
-                                         page_number=key.page if key.page > 1 else None)
+                    expected_ids = [p.code for p in obs.page.products]
+                    parity = wait_for_catalog_dom(page, key.sort, key.size, expected_ids,
+                                                  timeout=TIMEOUT,
+                                                  page_number=key.page if key.page > 1 else None,
+                                                  allow_extra_titles=True)
                     check_stopped()
                     require(same_catalog(page.url), 'Unexpected navigation after interaction')
                     actions.append({'action': action, 'sort': key.sort, 'page': key.page,
@@ -165,6 +168,7 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                                     'total_count': obs.page.total_count,
                                     'total_pages': obs.page.total_pages,
                                     'included_in_preview': key in plan,
+                                    'dom_verification': parity,
                                     'elapsed_seconds': round(monotonic() - started, 3),
                                     'events': trace.summary()})
                     return obs
@@ -173,6 +177,10 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                     details = json.dumps(trace.summary(), ensure_ascii=True, sort_keys=True)
                     try:
                         snapshot = ui_snapshot(page)
+                        if expected_ids is not None:
+                            snapshot['dom_comparison'] = catalog_dom_report(
+                                page, key.sort, key.size, expected_ids,
+                                page_number=key.page if key.page > 1 else None)
                     except Exception:
                         snapshot = {'unavailable': True}
                     check_stopped()

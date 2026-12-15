@@ -18,32 +18,82 @@ def apply_action(page, action):
         raise ValueError('Unsupported browser action')
 
 
-def wait_for_catalog_dom(page, sort, size, product_ids, timeout=20000, *, page_number=None):
-    """Require visible representative IDs in response order and matching UI."""
-    page.wait_for_function('''({sortLabel, sizeLabel, size, ids, selector, pageNumber}) => {
-        const visible = el => el.getClientRects().length > 0 &&
-            getComputedStyle(el).visibility === 'visible';
-        const tabs = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')]
-            .filter(el => visible(el) && el.textContent.trim() === sortLabel);
-        const sizes = [...document.querySelectorAll('select[aria-label]')]
-            .filter(el => visible(el) && el.getAttribute('aria-label') === sizeLabel);
-        if (tabs.length !== 1 || sizes.length !== 1 || sizes[0].value !== String(size)) return false;
-        if (pageNumber !== null) {
-            const active = [...document.querySelectorAll('button[aria-current="page"]')]
-                .filter(el => visible(el) && /^페이지 [0-9]+$/.test(el.getAttribute('aria-label') || ''));
-            if (active.length !== 1 || active[0].getAttribute('aria-label') !== '페이지 ' + pageNumber)
-                return false;
-        }
-        const links = [...document.querySelectorAll(selector)].filter(visible);
-        const actual = links.map(a => {
+# Both the success predicate and the failure diagnostic use the same DOM
+# comparison. No DOM-only product is returned to the collection provider.
+DOM_COMPARISON = '''({sortLabel, sizeLabel, size, ids, selector, pageNumber}) => {
+    const visible = el => el.getClientRects().length > 0 &&
+        getComputedStyle(el).visibility === 'visible';
+    const tabs = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')]
+        .filter(el => visible(el) && el.textContent.trim() === sortLabel);
+    const sizes = [...document.querySelectorAll('select[aria-label]')]
+        .filter(el => visible(el) && el.getAttribute('aria-label') === sizeLabel);
+    const active = [...document.querySelectorAll('button[aria-current="page"]')]
+        .filter(el => visible(el) && /^페이지 [0-9]+$/.test(el.getAttribute('aria-label') || ''));
+    const pageMatches = pageNumber === null ||
+        (active.length === 1 && active[0].getAttribute('aria-label') === '페이지 ' + pageNumber);
+    const links = [...document.querySelectorAll(selector)].filter(visible);
+    const actual = links.map(a => {
+        try {
             const url = new URL(a.href);
-            return url.origin === 'https://prod.danawa.com' && url.pathname === '/info/'
-                ? url.searchParams.get('pcode') : null;
-        });
-        return actual.length === ids.length && actual.every((id, i) => id === ids[i]);
-    }''', arg={'sortLabel': SORT_LABELS[sort], 'sizeLabel': SIZE_LABEL,
-                'size': size, 'ids': [str(code) for code in product_ids],
-                'selector': PRIMARY_TITLE_SELECTOR, 'pageNumber': page_number}, timeout=timeout)
+            const codes = url.searchParams.getAll('pcode');
+            return url.origin === 'https://prod.danawa.com' && url.pathname === '/info/' &&
+                codes.length === 1 && /^[1-9][0-9]*$/.test(codes[0]) ? codes[0] : null;
+        } catch (_) { return null; }
+    });
+    const expected = new Set(ids);
+    const matched = actual.filter(id => expected.has(id));
+    const uniqueMatches = new Set(matched);
+    const validExpected = expected.size === ids.length && ids.length > 0;
+    const orderMatches = validExpected && matched.length === ids.length &&
+        matched.every((id, i) => id === ids[i]);
+    return {expected_titles: ids.length, actual_titles: actual.length,
+            matched_titles: matched.length, missing_titles: ids.length - uniqueMatches.size,
+            duplicate_expected_titles: matched.length - uniqueMatches.size,
+            extra_titles: actual.length - matched.length,
+            invalid_links: actual.filter(id => id === null).length,
+            response_order_verified: orderMatches,
+            sort_verified: tabs.length === 1,
+            size_verified: sizes.length === 1 && sizes[0].value === String(size),
+            page_indicator_verified: pageNumber === null ? null : pageMatches,
+            page_matches: pageMatches};
+}'''
+
+
+def dom_comparison_args(sort, size, product_ids, page_number):
+    return {'sortLabel': SORT_LABELS[sort], 'sizeLabel': SIZE_LABEL, 'size': size,
+            'ids': [str(code) for code in product_ids],
+            'selector': PRIMARY_TITLE_SELECTOR, 'pageNumber': page_number}
+
+
+def catalog_dom_report(page, sort, size, product_ids, *, page_number=None):
+    """Return only counts and verification flags, without raw links or IDs."""
+    return page.evaluate(DOM_COMPARISON,
+                         arg=dom_comparison_args(sort, size, product_ids, page_number))
+
+
+def wait_for_catalog_dom(page, sort, size, product_ids, timeout=20000, *,
+                         page_number=None, allow_extra_titles=False):
+    """Validate all response IDs exactly once in order, plus sort/size/page.
+
+    Strict full equality is the default. The bounded collection preview can
+    explicitly allow valid, non-response title links. Those links are counted
+    but are never used as price observations.
+    """
+    args = dom_comparison_args(sort, size, product_ids, page_number)
+    args['allowExtraTitles'] = allow_extra_titles is True
+    predicate = '''arg => {
+        const report = (''' + DOM_COMPARISON + ''')(arg);
+        if (!report.sort_verified || !report.size_verified || !report.page_matches ||
+            !report.response_order_verified || report.invalid_links !== 0 ||
+            (!arg.allowExtraTitles && report.extra_titles !== 0)) return false;
+        return {...report, match_mode: report.extra_titles === 0
+            ? 'exact' : 'ordered_response_with_extra_titles'};
+    }'''
+    handle = page.wait_for_function(predicate, arg=args, timeout=timeout)
+    try:
+        return handle.json_value()
+    finally:
+        handle.dispose()
 
 
 def pagination_snapshot(page):

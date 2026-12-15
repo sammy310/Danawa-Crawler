@@ -5,7 +5,7 @@ from danawa_browser_readiness import (CatalogActivity, MIN_SETTLE, ui_snapshot,
                                       wait_initial_ready)
 
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
-                                  catalog_bottom_snapshot, prepare_pagination)
+                                  catalog_bottom_snapshot, prepare_pagination, catalog_dom_report)
 
 HTML = '''<base href="https://prod.danawa.com/">
 <button role="tab" aria-selected="true">인기상품순</button>
@@ -266,6 +266,69 @@ class BrowserDomFixtureTests(unittest.TestCase):
                         with self.assertRaises(TimeoutError):
                             wait_for_catalog_dom(page, 'BEST', 30, [n*10,n*10+1],
                                                  page_number=n-1, timeout=200)
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
+
+    def test_response_parity_with_extra_titles_rejects_missing_duplicate_wrong_order(self):
+        from playwright.sync_api import sync_playwright, TimeoutError
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    page.set_content(HTML)
+                    page.get_by_label('페이지당 아이템 개수', exact=True).select_option('90')
+                    expected = list(range(1, 91))
+                    extras = list(range(1001, 1016))
+                    actual = expected[:20] + extras + expected[20:]
+                    page.evaluate('(ids) => render(ids)', actual)
+                    with self.assertRaises(TimeoutError):
+                        wait_for_catalog_dom(page, 'BEST', 90, expected, timeout=200)
+                    report = wait_for_catalog_dom(page, 'BEST', 90, expected,
+                                                  allow_extra_titles=True, page_number=1)
+                    self.assertEqual(report['match_mode'], 'ordered_response_with_extra_titles')
+                    self.assertEqual((report['actual_titles'], report['matched_titles'],
+                                      report['extra_titles']), (105, 90, 15))
+                    self.assertTrue(report['page_indicator_verified'])
+                    for ids, field in (
+                        (actual[:-1], 'missing_titles'),
+                        (actual + [1], 'duplicate_expected_titles'),
+                        ([2,1] + actual[2:], 'response_order_verified'),
+                    ):
+                        page.evaluate('(ids) => render(ids)', ids)
+                        report = catalog_dom_report(page, 'BEST', 90, expected)
+                        if field == 'response_order_verified':
+                            self.assertFalse(report[field])
+                        else:
+                            self.assertGreater(report[field], 0)
+                        with self.assertRaises(TimeoutError):
+                            wait_for_catalog_dom(page, 'BEST', 90, expected, timeout=200,
+                                                 allow_extra_titles=True)
+                    page.evaluate('(ids) => render(ids)', actual)
+                    with self.assertRaises(TimeoutError):
+                        wait_for_catalog_dom(page, 'BEST', 90, expected, timeout=200,
+                                             allow_extra_titles=True, page_number=2)
+                    page.evaluate("""() => {
+                        document.querySelector('#productListArea .dnw-product-list > .dnw-catalog-item a')
+                            .href = 'https://example.org/info/?pcode=1';
+                    }""")
+                    self.assertEqual(catalog_dom_report(page, 'BEST', 90, expected)['invalid_links'], 1)
+                    with self.assertRaises(TimeoutError):
+                        wait_for_catalog_dom(page, 'BEST', 90, expected, timeout=200,
+                                             allow_extra_titles=True)
+                    page.evaluate('(ids) => render(ids)', expected)
+                    report = wait_for_catalog_dom(page, 'BEST', 90, expected,
+                                                  allow_extra_titles=True)
+                    self.assertEqual(report['match_mode'], 'exact')
                 finally:
                     context.close()
             finally:

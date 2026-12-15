@@ -302,3 +302,17 @@ CPU의 기존 CrawlingCategory.csv 설정은 BEST 4페이지입니다. 기본 2�
     python danawa_browser_collection.py --best-pages 4 --confirm-permitted
 
 모든 페이지가 90개이면 준비 관측 제외 450개 행을 병합합니다. 회귀 테스트로 4페이지 계획, 마지막 페이지 자연 종료, 건너뛰기/범위 거부, 3·4페이지 현재 표시를 검사합니다. Offline Browser Fixture는 readiness 모듈의 BeautifulSoup 의존성을 위해 기본 requirements.txt도 설치합니다. 신규 전체 범위의 온라인 성공은 미확인입니다.
+
+
+### DC-14B-3B-4: 응답 기준 DOM 검증 및 추가 제목 진단
+
+실제 CPU 4페이지 미리보기에서 NEW 30/90 및 BEST 90 응답 파싱까지 성공했지만 BEST DOM 검증에서 실패했습니다. 최종 상태는 BEST/90, primary_titles=105, 목록 POST 대기 0개였습니다. 응답 90개가 실제 화면에 전부 존재했는지, 추가 15개가 어떤 유형인지는 기존 로그에서 확인할 수 없습니다.
+
+단일 동작 probe의 엄격한 전체 일치는 기본값으로 유지합니다. 제한된 연속 미리보기에서만 명시적으로 추가 제목 허용 검증을 사용합니다. 모든 응답 ID가 정확히 한 번씩 동일 상대 순서로 렌더링되어야 하며, 정렬/크기/페이지 조건과 모든 선택된 링크의 유효성을 확인합니다. 응답과 일치하지 않는 유효 상품 링크는 개수만 기록하며 데이터로 수집하지 않습니다. 성공 시 actions[].dom_verification에 exact 또는 ordered_response_with_extra_titles와 예상/실제/일치/누락/중복/추가 제목 수를 기록합니다. 실패 시 동일 비교의 진단값을 ui_state.dom_comparison에 기록합니다. 이는 추가 요소의 상품 유형이나 전체 DOM의 정확 일치를 입증하지 않습니다. 데이터 원천은 이전과 동일한 검증된 RSC 응답뿐입니다. 기존 접근 거부 중단, 제한된 CPU 범위, 재시도 없음 및 가격 이력 미기록을 유지합니다.
+
+오프라인 fixture에 90개 응답과 15개 추가 제목, 누락, 중복, 순서 변경, 잘못된 페이지 표시/링크 거부 및 exact 일치를 추가했습니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --best-pages 4 --confirm-permitted
+
+실제 105개 화면에서 새 검증이 성공하는지는 아직 확인되지 않았습니다.
