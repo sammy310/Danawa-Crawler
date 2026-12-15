@@ -6,6 +6,7 @@ No replay, stealth, custom identity, authentication, bulk crawl, or price writes
 import argparse
 import json
 import sys
+from time import monotonic
 from urllib.parse import urlsplit
 
 from danawa_catalog_collection import PageKey, PageObservation, category_id, request_key
@@ -77,9 +78,16 @@ def expected_key(action):
     raise CatalogSchemaError('Unsupported probe action')
 
 
-def run_probe(action, *, headless=False, permitted=False):
+def run_probe(action, *, headless=False, permitted=False, progress=None):
     require(permitted is True, 'Confirm permitted browser automation before running')
     key = expected_key(action)
+    started = monotonic()
+
+    def phase(name):
+        if progress is not None:
+            progress(name, round(monotonic() - started, 3))
+
+    phase('browser_start')
     # Optional dependency, intentionally separate from the production runner.
     from playwright.sync_api import sync_playwright, expect
 
@@ -101,11 +109,13 @@ def run_probe(action, *, headless=False, permitted=False):
                     guard_status(stops[0])
 
             page.on('response', observe)
+            phase('initial_navigation')
             initial = page.goto(URL, wait_until='domcontentloaded', timeout=TIMEOUT)
             require(initial is not None, 'Missing initial document response')
             guard_status(initial.status)
             check_stopped()
             require(same_catalog(page.url), 'Unexpected navigation')
+            phase('initial_dom')
             page.locator('.dnw-product-list [data-testid="ProductListTitle"] a').first.wait_for(state='visible')
             sort_best = page.get_by_role('tab', name=SORT_LABELS['BEST'], exact=True)
             # Verify the known initial state before triggering one interaction.
@@ -118,15 +128,19 @@ def run_probe(action, *, headless=False, permitted=False):
                     and before['catalog_unique_representative_ids'] == 30,
                     'Initial DOM does not match observed baseline')
             check_stopped()
+            phase('ui_action')
             with page.expect_response(lambda response: is_target_response(response, key), timeout=TIMEOUT) as info:
                 apply_action(page, action)
             check_stopped()
+            phase('response_decode')
             observation = decode_observation(info.value, key)
             check_stopped()
+            phase('dom_parity')
             wait_for_catalog_dom(page, key.sort, key.size,
                                  [p.code for p in observation.page.products], timeout=TIMEOUT)
             check_stopped()
             require(same_catalog(page.url), 'Unexpected navigation after interaction')
+            phase('csv_preview')
             rows = preview_rows(observation.page)
             # No persistence: report counts only, not raw headers or prices.
             return {'category': 'CPU', 'action': action, 'sort': key.sort,
@@ -134,7 +148,8 @@ def run_probe(action, *, headless=False, permitted=False):
                     'total_count': observation.page.total_count,
                     'total_pages': observation.page.total_pages,
                     'initial_dom_products': before['catalog_product_candidates'],
-                    'dom_order_verified': True, 'history_written': False, 'production_ready': False}
+                    'dom_order_verified': True, 'history_written': False, 'production_ready': False,
+                    'elapsed_seconds': round(monotonic() - started, 3)}
         finally:
             browser.close()
 
@@ -148,8 +163,12 @@ def main():
     args = cli.parse_args()
     if not args.confirm_permitted:
         cli.error('This optional probe requires --confirm-permitted; no browser was started')
+    def report_phase(name, elapsed):
+        print(f'Phase: {name} ({elapsed:.3f}s)', file=sys.stderr, flush=True)
+
     try:
-        result = run_probe(args.action, headless=args.headless, permitted=args.confirm_permitted)
+        result = run_probe(args.action, headless=args.headless, permitted=args.confirm_permitted,
+                           progress=report_phase)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as exc:
         # Playwright exceptions can contain URLs or request details.
