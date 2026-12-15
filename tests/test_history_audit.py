@@ -1,0 +1,66 @@
+import io
+import unittest
+
+from danawa_history_audit import compare_history, read_history, shape
+from danawa_rsc import CatalogSchemaError, parse_catalog
+from danawa_rsc_csv import preview_rows
+from test_rsc_catalog import item, source
+
+
+class HistoryAuditTests(unittest.TestCase):
+    def test_hidden_slots_and_order_match_legacy(self):
+        p = item(100, 'CPU', '정품')
+        p['bundleProductList'] = [
+            item(103, '', '중고', visible=False),
+            item(100, '', '정품', rank=1),
+            item(101, '', '벌크', visible=False),
+            item(102, '', '해외구매', rank=2),
+            item(104, '', '기타', visible=False)]
+        page = parse_catalog(source([p]))
+        value = preview_rows(page)[0][2]
+        self.assertEqual(value, '_정품_120,000||_해외구매_120,000|')
+        self.assertEqual(shape(value), shape('_정품_110,000||_해외구매_130,000|'))
+
+    def test_shape_preserves_rank_labels_units_order_and_hidden(self):
+        base = '_16GB_5,000원/1GB_80,000|32GB_3,750원/1GB_120,000'
+        self.assertEqual(shape(base), shape('_16GB_6,000원/1GB_96,000|32GB_4,000원/1GB_128,000'))
+        for different in (base[1:], '|'.join(reversed(base.split('|'))),
+                          base+'|', base.replace('1GB', '1TB')):
+            self.assertNotEqual(shape(base), shape(different))
+        self.assertIsNone(shape('판매점_가격미상'))
+
+    def test_variant_identity_is_candidate_not_merge(self):
+        p = item(100, 'CPU', '정품')
+        p['bundleProductList'] = [item(100, '', '정품', rank=1),
+                                  item(101, '', '벌크', rank=2)]
+        page = parse_catalog(source([p]))
+        history = {101: ('CPU', '_벌크_110,000', '_벌크_110,000')}
+        result = compare_history(page, history)
+        self.assertEqual(result['counts']['missing_id_with_variant_candidates'], 1)
+        self.assertEqual(result['details'][0]['historical_variant_ids'], [101])
+        self.assertEqual(result['automatic_merges'], 0)
+        self.assertNotIn(100, history)
+
+    def test_latest_missing_distinct_from_missing_id(self):
+        page = parse_catalog(source([item(100, 'CPU', '정품')]))
+        result = compare_history(page, {100: ('CPU', '0', '정품_100,000')})
+        self.assertEqual(result['counts']['matched_id'], 1)
+        self.assertEqual(result['counts']['no_latest_observation'], 1)
+        self.assertTrue(result['details'][0]['has_prior_observation'])
+
+    def test_csv_read_and_bad_rows(self):
+        header = 'Id,Name,2026-11-22 10:00:00,2026-11-23 10:00:00\n'
+        date, history = read_history(io.StringIO(header+'100,CPU,"정품_120,000",0\n'))
+        self.assertEqual(date, '2026-11-23 10:00:00')
+        self.assertEqual(history[100], ('CPU', '0', '정품_120,000'))
+        for bad in ('100,CPU,0\n', '100,CPU,0,0\n100,CPU,0,0\n'):
+            with self.assertRaises(CatalogSchemaError):
+                read_history(io.StringIO(header+bad))
+
+    def test_cross_group_collision_is_reported(self):
+        a = item(100, 'A', '정품')
+        b = item(200, 'B', '정품')
+        a['bundleProductList'] = [item(100, '', '정품'), item(300, '', '벌크')]
+        b['bundleProductList'] = [item(200, '', '정품'), item(300, '', '벌크')]
+        result = compare_history(parse_catalog(source([a,b])), {})
+        self.assertEqual(result['cross_group_variant_collisions'], [300])

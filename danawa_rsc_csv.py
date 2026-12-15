@@ -39,7 +39,14 @@ def preview_row(product):
         visible = [v for v in product.variants if v.visible]
         if not visible or product.code not in {v.code for v in visible}:
             raise CatalogSchemaError('Representative is not in visible variants')
-        values = [format_variant(v.label, v.price, v.rank) for v in visible]
+        # Historical FormatProductPrice keeps interior/trailing empty slots.
+        # Leading hidden entries are omitted until the first visible price.
+        values = []
+        for variant in product.variants:
+            if variant.visible:
+                values.append(format_variant(variant.label, variant.price, variant.rank))
+            elif values:
+                values.append('')
     else:
         values = [format_variant(product.own_label, product.price)]
     return str(product.code), product.name, '|'.join(values)

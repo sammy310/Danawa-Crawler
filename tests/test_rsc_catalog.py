@@ -40,7 +40,7 @@ class CatalogTests(unittest.TestCase):
         result = parse_catalog(source([parent]))
         self.assertEqual(len(result.products[0].variants), 3)
         self.assertEqual(preview_rows(result),
-                         (('100', 'RAM', '_16GB_5,000원/1GB_80,000|_32GB_3,750원/1GB_120,000'),))
+                         (('100', 'RAM', '_16GB_5,000원/1GB_80,000|_32GB_3,750원/1GB_120,000|'),))
 
     def test_page_90_and_partial_last_page(self):
         products = [item(i + 1, 'CPU') for i in range(8)]

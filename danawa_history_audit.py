@@ -1,0 +1,145 @@
+"""Offline comparison of catalog pages with legacy price history.
+
+No network, history edits, automatic identity merges or price backfilling.
+"""
+import argparse
+import csv
+from datetime import datetime
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from danawa_rsc import CatalogSchemaError, parse_catalog
+from danawa_rsc_csv import preview_rows
+from danawa_rsc_preview import catalog_responses, load_capture
+
+
+def read_history(handle):
+    reader = csv.reader(handle, strict=True)
+    header = next(reader, [])
+    if len(header) < 3 or header[:2] != ['Id', 'Name']:
+        raise CatalogSchemaError('Invalid history header')
+    try:
+        dates = [datetime.strptime(x, '%Y-%m-%d %H:%M:%S') for x in header[2:]]
+    except ValueError as exc:
+        raise CatalogSchemaError('Invalid history date') from exc
+    if any(a >= b for a, b in zip(dates, dates[1:])):
+        raise CatalogSchemaError('History dates not strictly increasing')
+    result = {}
+    for row in reader:
+        if len(row) != len(header) or not re.fullmatch('[1-9][0-9]*', row[0]):
+            raise CatalogSchemaError('Invalid history row')
+        code = int(row[0])
+        if code in result:
+            raise CatalogSchemaError('Duplicate history ID')
+        result[code] = (row[1], row[-1], next((v for v in reversed(row[2:])
+                                               if v not in ('', '0')), None))
+    return header[-1], result
+
+
+def shape(value):
+    """Compare order, rank-marker presence, label, unit, status and empty slots.
+
+    Prices are intentionally excluded from structural parity comparisons.
+    Unknown legacy cells are reported as unsupported, not silently normalized.
+    """
+    slots = []
+    for slot in value.split('|'):
+        if not slot:
+            slots.append(('hidden',))
+            continue
+        rank = slot.startswith('_')
+        parts = (slot[1:] if rank else slot).split('_')
+        price = parts.pop()
+        if re.fullmatch(r'[1-9]\d{0,2}(?:,\d{3})*', price):
+            status = 'priced'
+        elif price == '가격비교예정':
+            status = price
+        else:
+            return None
+        unit = ''
+        if parts and re.fullmatch(r'[0-9,]+원/.+', parts[-1]):
+            unit = parts.pop().split('원/', 1)[1]
+        if len(parts) > 1:
+            return None
+        slots.append((rank, parts[0] if parts else '', unit, status))
+    return tuple(slots)
+
+
+def compare_history(page, history):
+    counts = Counter()
+    details = []
+    by_variant = defaultdict(set)
+    for product in page.products:
+        for code in {product.code, *(v.code for v in product.variants)}:
+            by_variant[code].add(product.code)
+    collisions = sorted(code for code, parents in by_variant.items() if len(parents) > 1)
+    rows = preview_rows(page)
+    for product, (_, name, value) in zip(page.products, rows):
+        counts['products'] += 1
+        record = history.get(product.code)
+        candidates = sorted(v.code for v in product.variants
+                            if v.code != product.code and v.code in history)
+        if record is None:
+            counts['missing_id'] += 1
+            if candidates:
+                counts['missing_id_with_variant_candidates'] += 1
+            details.append({'id': product.code, 'kind': 'missing_id',
+                            'historical_variant_ids': candidates})
+            continue
+        counts['matched_id'] += 1
+        old_name, latest, previous = record
+        if old_name != name:
+            counts['name_changed'] += 1
+            details.append({'id': product.code, 'kind': 'name_changed'})
+        if latest in ('', '0'):
+            counts['no_latest_observation'] += 1
+            details.append({'id': product.code, 'kind': 'no_latest_observation',
+                            'has_prior_observation': previous is not None,
+                            'historical_variant_ids': candidates})
+            continue
+        counts['latest_observation'] += 1
+        old_shape, new_shape = shape(latest), shape(value)
+        if old_shape is None or new_shape is None:
+            kind = 'unsupported_shape'
+        elif old_shape == new_shape:
+            kind = 'same_shape'
+        else:
+            kind = 'different_shape'
+        counts[kind] += 1
+        if kind != 'same_shape':
+            details.append({'id': product.code, 'kind': kind})
+    return {'counts': dict(counts), 'cross_group_variant_collisions': collisions,
+            'details': details, 'automatic_merges': 0}
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('capture')
+    cli.add_argument('history', help='Read-only historical CSV (same category)')
+    cli.add_argument('--entry', type=int)
+    cli.add_argument('--repair-mojibake', action='store_true')
+    args = cli.parse_args()
+    try:
+        candidates = list(catalog_responses(json.loads(load_capture(args.capture))))
+        if args.entry is not None:
+            candidates = [(i, body) for i, body in candidates if i == args.entry]
+        if len(candidates) != 1:
+            raise CatalogSchemaError('Expected one catalog response')
+        page = parse_catalog(candidates[0][1], repair_mojibake=args.repair_mojibake)
+        with Path(args.history).open(encoding='utf-8-sig', newline='') as handle:
+            date, history = read_history(handle)
+        result = compare_history(page, history)
+        result['history_latest_date'] = date
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, csv.Error) as exc:
+        print(f'Audit failed: {str(exc) if isinstance(exc, CatalogSchemaError) else type(exc).__name__}',
+              file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
