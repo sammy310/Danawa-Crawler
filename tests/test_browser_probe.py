@@ -125,7 +125,7 @@ class BrowserProbeTests(unittest.TestCase):
 
 
     def test_response_and_trace_bound_to_selected_category(self):
-        for code, inner in (('112752','752'), ('112760','760')):
+        for code, inner in (('112752','752'), ('112760','760'), ('112753','753')):
             with self.subTest(code=code):
                 url = 'https://prod.danawa.com/list/?cate=' + code
                 key = PageKey(code, 'NEW', 1, 30)

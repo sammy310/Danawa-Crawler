@@ -139,8 +139,8 @@ class BrowserCollectionTests(unittest.TestCase):
                 plan_for(cap)
 
 
-    def test_ram_ssd_bounded_plans_and_category_identity(self):
-        for category, code in (('RAM', '112752'), ('SSD', '112760')):
+    def test_ram_ssd_vga_bounded_plans_and_category_identity(self):
+        for category, code in (('RAM', '112752'), ('SSD', '112760'), ('VGA', '112753')):
             with self.subTest(category=category):
                 calls = []
                 def transition(action, key):
@@ -159,7 +159,7 @@ class BrowserCollectionTests(unittest.TestCase):
                                  plan_for(2, category=category))
 
     def test_new_categories_cannot_exceed_scope_or_mix_observations(self):
-        for category, cap in (('RAM', 10), ('SSD', 5)):
+        for category, cap in (('RAM', 10), ('SSD', 5), ('VGA', 2)):
             with self.assertRaises(CatalogSchemaError):
                 plan_for(cap + 1, category=category)
             provider = BrowserPageProvider(lambda *args: self.fail('unexpected action'),
@@ -167,7 +167,7 @@ class BrowserCollectionTests(unittest.TestCase):
             with self.assertRaises(CatalogSchemaError):
                 provider.fetch(PLAN[0])
         with self.assertRaises(CatalogSchemaError):
-            plan_for(2, category='VGA')
+            plan_for(2, category='HDD')
 
     def test_wrong_category_warmup_rejected(self):
         provider = BrowserPageProvider(

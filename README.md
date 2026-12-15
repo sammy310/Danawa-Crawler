@@ -408,3 +408,15 @@ RAM 결과를 검토한 후 별도로:
     python danawa_category_discovery.py VGA.har HDD.har --repair-mojibake
 
 기존 CPU/RAM/SSD HAR도 검사할 수 있습니다. 새 카테고리의 정상 UI 조작으로 저장한 sanitized HAR에서 NEW 또는 BEST 목록 응답을 확보한 뒤 후보를 검토합니다. 이 검사는 실제 UI/온라인 운영 또는 자동 수집 허가를 보장하지 않습니다. 새 오프라인 회귀 테스트 5개. 기존 브라우저 수집 허용 카테고리 및 페이지 상한은 변경하지 않습니다.
+
+
+### DC-14B-5B: VGA 계약 확인 및 제한 미리보기
+
+사용자가 제공한 VGA_NEW.har 및 VGA_PAGE2.har의 상품 목록 응답을 오프라인으로 검사했습니다. 각각 HTTP 200 text/x-component, 외부 cate=112753, 내부 categoryCode=753, NEW 1/2페이지, 30개씩, 전체 867개/29페이지였습니다. 페이지 간 대표 ID 중복 0개, 가격 등록 54개, 가격비교예정 6개, 하위 옵션 0개 및 단위 가격 없음. 기존 필터 및 가격 필드 규칙에 맞는 관측입니다. 두 번째 기록도 NEW이며 BEST 및 90개 표시, 초기 HTML과 실제 연속 UI 검증은 아직 수행하지 않았습니다. 원본 HAR, 헤더 및 요청 식별자 등은 커밋하지 않습니다.
+
+검토된 매핑에 VGA를 추가하고 기존 공통 엔진의 명시적 --category VGA 선택을 허용합니다. 기존 설정은 BEST 10페이지지만 신규 카테고리의 실제 검증 범위는 최대 2페이지입니다. 기존 접근 거부 중단 및 모든 응답/DOM/가격 검증을 유지하며 자동 재시도, 가격 이력 갱신, 운영 실행은 하지 않습니다. 기존 CPU/RAM/SSD 설정은 변경하지 않습니다. 오프라인 발견 모듈의 미검토 후보 테스트는 아직 관측되지 않은 HDD를 합성 fixture로 사용하며, VGA의 NEW 1/2페이지 회귀 검사와 카테고리별 요청/계획 테스트를 보완합니다. 합성 HDD 코드는 실제 관측 또는 등록이 아닙니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category VGA --best-pages 2 --audit-history --confirm-permitted
+
+자동 수집이 허용된 환경에서만 실행하며 실제 VGA 연속 미리보기 및 이력 감사, CI는 아직 미검증입니다.

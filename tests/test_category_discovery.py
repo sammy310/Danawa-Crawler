@@ -14,7 +14,7 @@ CATEGORIES = {'CPU': CategorySpec('CPU', '112747', 4),
               'HDD': CategorySpec('HDD', '112763', 3)}
 
 
-def entry(outer='112753', inner='753', sort='NEW', **changes):
+def entry(outer='112763', inner='763', sort='NEW', **changes):
     args = dict(categoryCode=inner, sortMethod=sort, page=1, listCount=30,
                 viewMethod='LIST', zeroPriceYN='Y', addDelivery='N',
                 bSearchOptionMultiCategoryYN='N', sCompanyCategoryYN='N')
@@ -35,16 +35,16 @@ class CategoryDiscoveryTests(unittest.TestCase):
 
     def test_inventory_without_capture(self):
         result = inspect_captures([], CATEGORIES)
-        self.assertEqual(result['reviewed_mapping_count'], 1)
-        self.assertEqual(result['unobserved_count'], 2)
+        self.assertEqual(result['reviewed_mapping_count'], 2)
+        self.assertEqual(result['unobserved_count'], 1)
         self.assertFalse(result['registry_written'])
 
     def test_candidate_is_validated_but_never_registered(self):
         before = dict(OBSERVED_CODES)
         result = self.scan(entry(), entry(sort='BEST'))
-        candidate = result['categories'][1]
+        candidate = result['categories'][2]
         self.assertEqual(candidate['mapping_status'], 'candidate_mapping')
-        self.assertEqual(candidate['internal_code'], '753')
+        self.assertEqual(candidate['internal_code'], '763')
         self.assertEqual(candidate['observed_sorts'], ['BEST', 'NEW'])
         self.assertEqual(len(candidate['observations']), 2)
         self.assertEqual(OBSERVED_CODES, before)
@@ -68,3 +68,20 @@ class CategoryDiscoveryTests(unittest.TestCase):
         e['response']['status'] = 403
         with self.assertRaisesRegex(CatalogSchemaError, 'No catalog response'):
             self.scan(e)
+
+
+    def test_reviewed_vga_new_first_and_second_page(self):
+        first = entry('112753', '753')
+        first['response']['content']['text'] = source(
+            [item(i, 'VGA') for i in range(1, 31)], count=31)
+        second = entry('112753', '753', page=2)
+        second['response']['content']['text'] = source(
+            [item(31, 'VGA')], page=2, count=31)
+        result = self.scan(first, second)
+        vga = result['categories'][1]
+        self.assertEqual(vga['mapping_status'], 'reviewed_mapping')
+        self.assertEqual(vga['observed_sorts'], ['NEW'])
+        self.assertEqual([(r['page'], r['products']) for r in vga['observations']],
+                         [(1, 30), (2, 1)])
+        self.assertEqual(result['candidate_mapping_count'], 0)
+        self.assertFalse(result['production_ready'])

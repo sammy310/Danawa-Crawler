@@ -1,4 +1,4 @@
-"""Bounded CPU/RAM/SSD browser collection preview, not a production crawler.
+"""Bounded CPU/RAM/SSD/VGA browser collection preview, not a production crawler.
 
 One normal browser session, at most twelve UI actions. No replay, retries,
 identity changes, history writes or scheduled execution. Only run where
@@ -26,7 +26,8 @@ from danawa_browser_readiness import (CatalogActivity, initial_catalog_ids, ui_s
 SPEC = CategorySpec('CPU', '112747', 2)
 WARMUP = PageKey('112747', 'NEW', 1, 30)
 MAX_BEST_PAGES = MAX_PREVIEW_PAGE
-PREVIEW_SCOPES = {'CPU': ('112747', 4), 'RAM': ('112752', 10), 'SSD': ('112760', 5)}
+PREVIEW_SCOPES = {'CPU': ('112747', 4), 'RAM': ('112752', 10),
+                  'SSD': ('112760', 5), 'VGA': ('112753', 2)}
 
 
 def plan_for(best_pages, *, category='CPU'):
@@ -240,7 +241,7 @@ def main():
     cli.add_argument('--category', choices=tuple(PREVIEW_SCOPES), default='CPU')
     cli.add_argument('--best-pages', type=int, choices=range(1, MAX_BEST_PAGES + 1),
                      default=SPEC.best_page_cap,
-                     help='BEST page cap (default: 2; CPU max 4, RAM max 10, SSD max 5)')
+                     help='BEST page cap (default: 2; CPU max 4, RAM max 10, SSD max 5, VGA max 2)')
     cli.add_argument('--audit-history', action='store_true',
                      help='Read-only comparison against the selected category history CSV')
     args = cli.parse_args()

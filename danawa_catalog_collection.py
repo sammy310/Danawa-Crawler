@@ -19,7 +19,7 @@ from danawa_rsc_preview import catalog_responses, load_capture
 
 LEGACY_PAGE_SIZE = 90
 # Only categories directly verified in the supplied browser observations.
-OBSERVED_CODES = {'112747': '747', '112752': '752', '112760': '760'}
+OBSERVED_CODES = {'112747': '747', '112752': '752', '112760': '760', '112753': '753'}
 
 
 @dataclass(frozen=True)
