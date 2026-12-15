@@ -1,7 +1,9 @@
 import io
 import unittest
 
-from danawa_history_audit import compare_history, read_history, shape
+from danawa_history_audit import compare_history, compare_collection_history, read_history, shape
+from danawa_catalog_collection import CaptureProvider, CategorySpec, collect_category
+from test_catalog_collection import observation
 from danawa_rsc import CatalogSchemaError, parse_catalog
 from danawa_rsc_csv import preview_rows
 from test_rsc_catalog import item, source
@@ -64,3 +66,39 @@ class HistoryAuditTests(unittest.TestCase):
         b['bundleProductList'] = [item(200, '', '정품'), item(300, '', '벌크')]
         result = compare_history(parse_catalog(source([a,b])), {})
         self.assertEqual(result['cross_group_variant_collisions'], [300])
+
+
+    def test_merged_collection_audit_new_precedence_and_scope(self):
+        new = observation('NEW', 1, range(1, 91), 180)
+        best = observation('BEST', 1, range(51, 141), 180)
+        provider = CaptureProvider()
+        for obs in (new, best):
+            provider.add(obs)
+        preview = collect_category(CategorySpec('CPU', '112747', 1), provider)
+        history = {51: ('NEW', '정품_100,000', '정품_100,000'),
+                   140: ('BEST', '0', '정품_120,000'),
+                   999: ('old', '정품_100,000', '정품_100,000')}
+        report = compare_collection_history(preview, [new, best], history)
+        self.assertEqual(report['counts']['products'], 140)
+        self.assertEqual(report['counts']['matched_id'], 2)
+        self.assertEqual(report['counts']['missing_id'], 138)
+        self.assertEqual(report['counts'].get('name_changed', 0), 0)
+        self.assertEqual(report['historical_latest_ids_not_collected'], 1)
+        self.assertEqual(report['automatic_merges'], 0)
+        self.assertTrue(report['details_truncated'])
+        self.assertEqual(len(report['details']), 25)
+        self.assertEqual(history[51][0], 'NEW')
+
+    def test_merged_collection_rejects_wrong_observations(self):
+        new = observation('NEW', 1, range(1, 91), 180)
+        best = observation('BEST', 1, range(51, 141), 180)
+        provider = CaptureProvider()
+        for obs in (new, best):
+            provider.add(obs)
+        preview = collect_category(CategorySpec('CPU', '112747', 1), provider)
+        for observations in ([best, new], [new], [new, best, best]):
+            with self.assertRaises(CatalogSchemaError):
+                compare_collection_history(preview, observations, {})
+        changed = observation('BEST', 1, range(52, 142), 180)
+        with self.assertRaisesRegex(CatalogSchemaError, 'rows differ'):
+            compare_collection_history(preview, [new, changed], {})

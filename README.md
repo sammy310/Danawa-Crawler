@@ -326,3 +326,15 @@ CPU의 기존 CrawlingCategory.csv 설정은 BEST 4페이지입니다. 기본 2�
 
     git pull --ff-only
     python danawa_browser_collection.py --best-pages 4 --confirm-permitted
+
+
+### DC-14B-3C: 기존 CPU 이력 읽기 전용 감사
+
+사용자의 실제 CPU 기존 설정 전체 실행(커밋 e4d8587)은 29.079초, NEW 90개 및 BEST 1~4페이지 360개, 병합 전 450개, 고유 440개, NEW/BEST 중복 10개로 성공했습니다. 준비 NEW 30개 제외, 전체 638개, BEST 8페이지, 6회 조작 모두 exact DOM 검증, 2~4페이지 현재 표시 확인. 가격 이력 미기록. 이번 실행에서는 조작 이후 비정규 추가 링크가 관측되지 않았으므로 새 링크 처리의 실제 적용 성공까지 입증된 것은 아닙니다.
+
+명시적 --audit-history 옵션으로 동일한 검증된 수집 결과를 로컬 crawl_data/CPU.csv와 비교합니다. 실행 전 이력을 읽고 성공적인 수집/병합 이후에만 감사합니다. 준비 관측 제외, NEW 우선 병합 결과와 정확히 같은 행/ID인지 검증합니다. 기존 대표 ID 매칭, 미등록 ID, 상품명 변화, 최신 관측 유무, 가격 문자열의 라벨/단위/순위 표식/빈 슬롯/상태 구조, 다른 대표 그룹의 variant 충돌 및 과거 ID 후보를 보고합니다. 상세 항목은 25개로 제한하고 총량은 별도로 보고합니다. 미수집 과거 ID는 제한된 페이지 범위 외의 상품일 수 있으며 단종 판정하지 않습니다. 수치 가격 차이 자체는 구조 비교에서 제외합니다. 기존 이력 수정, 자동 ID 병합, 누락 가격 보간, 추가 온라인 요청 없음. 운영 전환과 GitHub Actions 온라인 접근은 미검증입니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --best-pages 4 --audit-history --confirm-permitted
+
+기존 로컬 CPU.csv가 없거나 형식이 잘못되면 브라우저 시작 전에 중단합니다. 실제 이력 비교 결과는 아직 확인되지 않았습니다.

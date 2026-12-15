@@ -22,7 +22,9 @@ class BrowserCollectionTests(unittest.TestCase):
             else:
                 codes = range(51, 141)
             return observation(key.sort, key.page, codes, 638, size=key.size)
-        preview = collect_category(SPEC, BrowserPageProvider(transition))
+        provider = BrowserPageProvider(transition)
+        preview = collect_category(SPEC, provider)
+        self.assertEqual(tuple(obs.key for obs in provider.observations), PLAN)
         self.assertEqual(calls, [('new', WARMUP), ('size90', PLAN[0]),
                                  ('best', PLAN[1]), ('page2', PLAN[2])])
         self.assertEqual(preview.raw_rows, 270)

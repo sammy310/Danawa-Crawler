@@ -11,8 +11,8 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from danawa_rsc import CatalogSchemaError, parse_catalog
-from danawa_rsc_csv import preview_rows
+from danawa_rsc import CatalogSchemaError, parse_catalog, require
+from danawa_rsc_csv import preview_row
 from danawa_rsc_preview import catalog_responses, load_capture
 
 
@@ -69,15 +69,19 @@ def shape(value):
 
 
 def compare_history(page, history):
+    return compare_products(page.products, history)
+
+
+def compare_products(products, history):
     counts = Counter()
     details = []
     by_variant = defaultdict(set)
-    for product in page.products:
+    for product in products:
         for code in {product.code, *(v.code for v in product.variants)}:
             by_variant[code].add(product.code)
     collisions = sorted(code for code, parents in by_variant.items() if len(parents) > 1)
-    rows = preview_rows(page)
-    for product, (_, name, value) in zip(page.products, rows):
+    for product in products:
+        _, name, value = preview_row(product)
         counts['products'] += 1
         record = history.get(product.code)
         candidates = sorted(v.code for v in product.variants
@@ -113,6 +117,30 @@ def compare_history(page, history):
             details.append({'id': product.code, 'kind': kind})
     return {'counts': dict(counts), 'cross_group_variant_collisions': collisions,
             'details': details, 'automatic_merges': 0}
+
+
+def compare_collection_history(preview, observations, history, *, detail_limit=25):
+    """Compare exactly the merged NEW-first collection, not the warmup."""
+    require(tuple(obs.key for obs in observations) == preview.requested_pages,
+            'History audit observations do not match collection plan')
+    selected = {}
+    for obs in observations:
+        for product in obs.page.products:
+            selected.setdefault(product.code, product)
+    products = tuple(selected.values())
+    require(tuple(preview_row(p) for p in products) == preview.rows,
+            'History audit rows differ from merged collection')
+    report = compare_products(products, history)
+    latest_ids = {code for code, (_, latest, _) in history.items()
+                  if latest not in ('', '0')}
+    report['historical_ids'] = len(history)
+    report['historical_latest_observed_ids'] = len(latest_ids)
+    report['historical_latest_ids_not_collected'] = len(latest_ids - set(selected))
+    report['details_total'] = len(report['details'])
+    report['details'] = report['details'][:detail_limit]
+    report['details_truncated'] = report['details_total'] > len(report['details'])
+    report['comparison_scope'] = 'merged_collection_only'
+    return report
 
 
 def main():
