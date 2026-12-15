@@ -268,3 +268,13 @@ page2 진단은 필요할 경우 목록 하단으로 한 번 스크롤하고 현
     python danawa_browser_collection.py --confirm-permitted
 
 CPU 두 BEST 페이지, 최대 네 번 UI 조작, 가격 이력 미기록 정책은 유지합니다. 실제 사이트에서 안정화가 효과적인지는 아직 미검증입니다.
+
+
+### DC-14B-3B-3: 초기 준비 조건 보정
+
+사용자 실행에서 initial_settle이 20초 제한 내 완료되지 않았으며 첫 클릭은 실행되지 않았습니다. 직전 구현은 전체 document.readyState=complete와 모든 목록 POST 종료를 필수 조건으로 삼았습니다. 어떤 조건에서 실패했는지는 이전 로그에 없어 확정할 수 없습니다.
+
+상품 중심으로 조건을 변경합니다. document.readyState=interactive 또는 complete, BEST 선택, 30개 표시, 일반 제목 정확히 30개, 유일한 표시/활성 NEW 탭을 연속 2초 동안 관측합니다. 목록 POST 정숙 0.75초를 우선하며, UI가 연속 4초 안정적이면 관련 요청 정숙 여부를 진단값으로만 남깁니다. 관련 POST 추적에는 보조 요청도 포함되므로 해당 요청이 계속 진행되어도 화면 준비 자체를 무기한 차단하지 않습니다. 이는 실제 hydration 완료의 증명이 아니고 모든 데이터 요청 검증 및 접근 거부 중단은 그대로 유지합니다. 20초 제한 시 실패한 UI 상태와 네트워크 집계를 출력합니다. 가격 이력 기록, 재시도 또는 요청 재생은 없습니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --confirm-permitted

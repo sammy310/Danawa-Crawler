@@ -1,7 +1,7 @@
 """Optional offline Chromium fixture; no navigation or real HTTP requests."""
 import os
 import unittest
-from danawa_browser_readiness import CatalogActivity, wait_initial_ready
+from danawa_browser_readiness import CatalogActivity, MIN_SETTLE, wait_initial_ready
 
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
                                   catalog_bottom_snapshot, prepare_pagination)
@@ -205,7 +205,7 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     state = wait_initial_ready(page, CatalogActivity(),
                                                check_stopped=lambda: None, timeout=5000)
                     self.assertEqual(state['primary_titles'], 30)
-                    self.assertGreaterEqual(state['settle_seconds'], 1.5)
+                    self.assertGreaterEqual(state['stable_ui_seconds'], MIN_SETTLE)
                     apply_action(page, 'new')
                     self.assertEqual(page.get_by_role('tab', name='신상품순').get_attribute(
                         'aria-selected'), 'true')

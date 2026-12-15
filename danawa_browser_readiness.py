@@ -1,12 +1,14 @@
 """Bounded initial browser readiness observation; no retries or network replay."""
+import json
 from time import monotonic
 from urllib.parse import urlsplit
 
-from danawa_rsc import require
+from danawa_rsc import CatalogSchemaError
 from danawa_browser_steps import PRIMARY_TITLE_SELECTOR, SORT_LABELS, SIZE_LABEL
 
-MIN_SETTLE = 1.5
+MIN_SETTLE = 2.0
 QUIET_SECONDS = 0.75
+MAX_QUIET_GRACE = 4.0
 
 
 class CatalogActivity:
@@ -56,32 +58,58 @@ def ui_snapshot(page):
             .filter(el => visible(el) && el.getAttribute('aria-label') === sizeLabel)
             .map(el => ['30','60','90'].includes(el.value) ? el.value : 'other');
         const links = [...document.querySelectorAll(selector)].filter(visible);
+        const next = [...document.querySelectorAll('[role="tab"]')]
+            .filter(el => visible(el) && el.textContent.trim() === sorts.NEW);
+        const targetReady = next.length === 1 &&
+            next[0].getAttribute('aria-selected') === 'false' &&
+            !next[0].matches(':disabled') &&
+            next[0].getAttribute('aria-disabled') !== 'true';
         return {document_ready: document.readyState, selected_sort: tabs,
-                page_size: sizes, primary_titles: links.length};
+                page_size: sizes, primary_titles: links.length,
+                new_control_ready: targetReady};
     }''', arg={'selector': PRIMARY_TITLE_SELECTOR,
                 'sorts': SORT_LABELS, 'sizeLabel': SIZE_LABEL})
 
 
-def wait_initial_ready(page, activity, *, check_stopped, timeout=20000):
-    """Wait for initial DOM and relevant request activity to settle.
+def initial_ui_ready(snapshot):
+    return (snapshot['document_ready'] in ('interactive', 'complete')
+            and snapshot['selected_sort'] == [SORT_LABELS['BEST']]
+            and snapshot['page_size'] == ['30']
+            and snapshot['primary_titles'] == 30
+            and snapshot['new_control_ready'] is True)
 
-    This is a conservative heuristic, not proof of React hydration.
-    It performs no click, reload, or automatic retry.
+
+def wait_initial_ready(page, activity, *, check_stopped, timeout=20000, clock=monotonic):
+    """Require a stable catalog UI; prefer quiet but do not require global load.
+
+    Auxiliary POST requests may continue after the catalog is actionable.
+    Readiness is a heuristic, not proof of hydration. Access-denial checks
+    remain mandatory; no click, reload, or retry occurs here.
     """
-    start = monotonic()
+    start = clock()
     deadline = start + timeout / 1000
+    stable_since = None
     while True:
         check_stopped()
         snap = ui_snapshot(page)
-        if (snap['document_ready'] == 'complete'
-                and snap['selected_sort'] == [SORT_LABELS['BEST']]
-                and snap['page_size'] == ['30']
-                and snap['primary_titles'] == 30
-                and monotonic() - start >= MIN_SETTLE
-                and activity.quiet()):
+        now = clock()
+        if initial_ui_ready(snap):
+            if stable_since is None:
+                stable_since = now
+        else:
+            stable_since = None
+        stable = 0.0 if stable_since is None else now - stable_since
+        quiet = activity.quiet()
+        details = {**snap, **activity.summary(), 'catalog_quiet': quiet,
+                   'settle_seconds': round(now - start, 3),
+                   'stable_ui_seconds': round(stable, 3)}
+        if now >= deadline:
+            raise CatalogSchemaError(
+                'Initial catalog readiness timed out; no UI action attempted; '
+                + 'ui_state=' + json.dumps(details, ensure_ascii=True, sort_keys=True))
+        if stable_since is not None and stable >= MIN_SETTLE and (
+                quiet or stable >= MAX_QUIET_GRACE):
             check_stopped()
-            return {**snap, **activity.summary(),
-                    'settle_seconds': round(monotonic() - start, 3)}
-        require(monotonic() < deadline,
-                'Initial catalog readiness timed out; no UI action attempted')
+            return {**details, 'readiness_basis': 'stable_ui_and_quiet' if quiet
+                    else 'stable_ui_after_auxiliary_grace'}
         page.wait_for_timeout(250)
