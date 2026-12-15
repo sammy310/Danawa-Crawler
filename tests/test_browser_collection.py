@@ -159,7 +159,7 @@ class BrowserCollectionTests(unittest.TestCase):
                                  plan_for(2, category=category))
 
     def test_new_categories_cannot_exceed_scope_or_mix_observations(self):
-        for category, cap in (('RAM', 10), ('SSD', 5), ('VGA', 2)):
+        for category, cap in (('RAM', 10), ('SSD', 5), ('VGA', 10)):
             with self.assertRaises(CatalogSchemaError):
                 plan_for(cap + 1, category=category)
             provider = BrowserPageProvider(lambda *args: self.fail('unexpected action'),
@@ -210,3 +210,23 @@ class BrowserCollectionTests(unittest.TestCase):
 
     def test_two_digit_page_action_in_full_ram_plan(self):
         self.assertEqual(plan_for(10, category='RAM')[-1], PageKey('112752','BEST',10,90))
+
+
+    def test_vga_full_scope_and_partial_tenth_page(self):
+        calls = []
+        def transition(action, key):
+            calls.append((action, key))
+            start = (key.page - 1) * key.size + 1
+            obs = observation(key.sort, key.page,
+                              range(start, min(867, start + key.size - 1) + 1),
+                              867, size=key.size)
+            return replace(obs, key=key)
+        provider = BrowserPageProvider(transition, category='VGA', best_pages=10)
+        preview = collect_category(CategorySpec('VGA', '112753', 10), provider)
+        self.assertEqual([a for a, _ in calls],
+                         ['new', 'size90', 'best', *(f'page{n}' for n in range(2,11))])
+        self.assertTrue(all(key.category_id == '112753' for _, key in calls))
+        self.assertEqual(len(provider.observations[-1].page.products), 57)
+        self.assertEqual(preview.requested_pages[-1], PageKey('112753', 'BEST', 10, 90))
+        self.assertEqual((preview.raw_rows, len(preview.rows), preview.new_best_overlap),
+                         (957, 867, 90))
