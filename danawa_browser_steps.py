@@ -2,6 +2,9 @@
 
 SORT_LABELS = {'BEST': '인기상품순', 'NEW': '신상품순'}
 SIZE_LABEL = '페이지당 아이템 개수'
+PRIMARY_TITLE_SELECTOR = ('#productListArea .dnw-product-list > .dnw-catalog-item > '
+                          '.dnw-product-list-item > .dnw-product-info '
+                          '[data-testid="ProductListTitle"] a[href]')
 
 
 def apply_action(page, action):
@@ -10,18 +13,14 @@ def apply_action(page, action):
     elif action == 'size90':
         page.get_by_label(SIZE_LABEL, exact=True).select_option('90')
     elif action == 'page2':
-        # The live pagination locator is not yet verified. Require exactly
-        # one ordinary accessible control; never guess or send a direct POST.
-        target = page.get_by_role('button', name='2', exact=True).or_(
-            page.get_by_role('link', name='2', exact=True))
-        target.click()
+        page.get_by_role('button', name='페이지 2', exact=True).click()
     else:
         raise ValueError('Unsupported browser action')
 
 
-def wait_for_catalog_dom(page, sort, size, product_ids, timeout=20000):
+def wait_for_catalog_dom(page, sort, size, product_ids, timeout=20000, *, page_number=None):
     """Require visible representative IDs in response order and matching UI."""
-    page.wait_for_function('''({sortLabel, sizeLabel, size, ids}) => {
+    page.wait_for_function('''({sortLabel, sizeLabel, size, ids, selector, pageNumber}) => {
         const visible = el => el.getClientRects().length > 0 &&
             getComputedStyle(el).visibility === 'visible';
         const tabs = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')]
@@ -29,9 +28,13 @@ def wait_for_catalog_dom(page, sort, size, product_ids, timeout=20000):
         const sizes = [...document.querySelectorAll('select[aria-label]')]
             .filter(el => visible(el) && el.getAttribute('aria-label') === sizeLabel);
         if (tabs.length !== 1 || sizes.length !== 1 || sizes[0].value !== String(size)) return false;
-        const links = [...document.querySelectorAll(
-            '.dnw-product-list .dnw-product-info [data-testid="ProductListTitle"] a[href]')]
-            .filter(visible);
+        if (pageNumber !== null) {
+            const active = [...document.querySelectorAll('button[aria-current="page"]')]
+                .filter(el => visible(el) && /^페이지 [0-9]+$/.test(el.getAttribute('aria-label') || ''));
+            if (active.length !== 1 || active[0].getAttribute('aria-label') !== '페이지 ' + pageNumber)
+                return false;
+        }
+        const links = [...document.querySelectorAll(selector)].filter(visible);
         const actual = links.map(a => {
             const url = new URL(a.href);
             return url.origin === 'https://prod.danawa.com' && url.pathname === '/info/'
@@ -39,7 +42,8 @@ def wait_for_catalog_dom(page, sort, size, product_ids, timeout=20000):
         });
         return actual.length === ids.length && actual.every((id, i) => id === ids[i]);
     }''', arg={'sortLabel': SORT_LABELS[sort], 'sizeLabel': SIZE_LABEL,
-                'size': size, 'ids': [str(code) for code in product_ids]}, timeout=timeout)
+                'size': size, 'ids': [str(code) for code in product_ids],
+                'selector': PRIMARY_TITLE_SELECTOR, 'pageNumber': page_number}, timeout=timeout)
 
 
 def pagination_snapshot(page):
@@ -48,7 +52,7 @@ def pagination_snapshot(page):
     Return only bounded, known pagination-shaped text and attribute values.
     Do not output links, full DOM, raw arbitrary text or request data.
     """
-    return page.evaluate('''() => {
+    return page.evaluate('''selector => {
         const visible = el => el.getClientRects().length > 0 &&
             getComputedStyle(el).visibility === 'visible';
         const knownLabel = s => {
@@ -83,8 +87,9 @@ def pagination_snapshot(page):
         return {controls: candidates, capped: candidates.length === 60,
                 catalog_titles: [...document.querySelectorAll(
                     '.dnw-product-list .dnw-product-info [data-testid="ProductListTitle"] a[href]')]
-                    .filter(visible).length};
-    }''')
+                    .filter(visible).length,
+                primary_catalog_titles: [...document.querySelectorAll(selector)].filter(visible).length};
+    }''', arg=PRIMARY_TITLE_SELECTOR)
 
 
 def catalog_bottom_snapshot(page, *, scroll=False):
@@ -101,3 +106,26 @@ def catalog_bottom_snapshot(page, *, scroll=False):
                 viewport_height: Math.round(innerHeight),
                 document_height: document.documentElement.scrollHeight};
     }''', arg=scroll)
+
+
+def prepare_pagination(page, *, check_stopped, timeout=20000):
+    """Expose the observed pagination via one ordinary scroll, then wait."""
+    from time import monotonic
+    from danawa_rsc import require
+    current = page.get_by_role('button', name='페이지 1', exact=True)
+    target = page.get_by_role('button', name='페이지 2', exact=True)
+    check_stopped()
+    if not target.is_visible():
+        require(catalog_bottom_snapshot(page, scroll=True)['found'],
+                'Catalog list boundary not found')
+    deadline = monotonic() + timeout / 1000
+    while True:
+        check_stopped()
+        if current.count() == 1 and target.count() == 1:
+            if (current.is_visible() and target.is_visible() and target.is_enabled()
+                    and current.get_attribute('aria-current') == 'page'):
+                check_stopped()
+                return
+        require(monotonic() < deadline,
+                'Pagination controls not ready after one catalog scroll')
+        page.wait_for_timeout(250)

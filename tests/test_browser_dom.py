@@ -3,17 +3,23 @@ import os
 import unittest
 
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
-                                  catalog_bottom_snapshot)
+                                  catalog_bottom_snapshot, prepare_pagination)
 
 HTML = '''<base href="https://prod.danawa.com/">
 <button role="tab" aria-selected="true">인기상품순</button>
 <button role="tab" aria-selected="false">신상품순</button>
 <select aria-label="페이지당 아이템 개수"><option>30</option><option>90</option></select>
-<button id="second">2</button><div class="dnw-product-list"></div><script>
+<button aria-label="페이지 1" aria-current="page">1</button>
+<button id="second" aria-label="페이지 2">2</button>
+<section id="productListArea"><div class="dnw-product-list"></div></section><script>
 function render(ids) {
     document.querySelector('.dnw-product-list').innerHTML = ids.map(id =>
-        '<div class="dnw-product-info"><div data-testid="ProductListTitle">'
-        + '<a href="/info/?pcode=' + id + '">Product</a></div></div>').join('');
+        '<div class="dnw-catalog-item"><div class="dnw-product-list-item">'
+        + '<div class="dnw-product-info"><div data-testid="ProductListTitle">'
+        + '<a href="/info/?pcode=' + id + '">Product</a></div></div></div></div>').join('')
+        + '<div class="extra"><div class="dnw-catalog-item"><div class="dnw-product-list-item">'
+        + '<div class="dnw-product-info"><div data-testid="ProductListTitle">'
+        + '<a href="/info/?pcode=999">Extra</a></div></div></div></div></div>';
 }
 render([1,2]);
 const tabs=document.querySelectorAll('[role=tab]');
@@ -23,7 +29,11 @@ tabs[1].onclick=()=>{
     setTimeout(()=>render([3,4]),100);
 };
 document.querySelector('select').onchange=()=>render([5,6,7]);
-document.querySelector('#second').onclick=()=>render([8,9]);
+document.querySelector('#second').onclick=()=>{
+    document.querySelector('[aria-label="페이지 1"]').removeAttribute('aria-current');
+    document.querySelector('#second').setAttribute('aria-current','page');
+    render([8,9]);
+};
 </script>'''
 
 
@@ -52,7 +62,12 @@ class BrowserDomFixtureTests(unittest.TestCase):
                             page.set_content(HTML)
                             wait_for_catalog_dom(page, 'BEST', 30, [1, 2])
                             apply_action(page, action)
-                            wait_for_catalog_dom(page, sort, size, ids)
+                            wait_for_catalog_dom(page, sort, size, ids,
+                                                 page_number=2 if action == 'page2' else None)
+                            if action == 'page2':
+                                with self.assertRaises(TimeoutError):
+                                    wait_for_catalog_dom(page, sort, size, ids, timeout=200,
+                                                         page_number=1)
                             with self.assertRaises(TimeoutError):
                                 wait_for_catalog_dom(page, sort, size, list(reversed(ids)), timeout=200)
                         finally:
@@ -118,6 +133,37 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     self.assertGreater(after['scroll_y'], 0)
                     self.assertEqual(len(pagination_snapshot(page)['controls']), 1)
                     self.assertEqual(pagination_snapshot(page)['controls'][0]['label'], '2페이지')
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
+
+    def test_scroll_reveals_labeled_pagination(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    page.set_content('''<section id="productListArea">
+                      <div class="dnw-product-list" style="height:3000px"></div>
+                      <nav id="paging"></nav></section><div style="height:1000px"></div>
+                      <script>window.addEventListener('scroll', () => {
+                        document.querySelector('#paging').innerHTML =
+                          '<button aria-label="페이지 1" aria-current="page">1</button>'
+                          + '<button aria-label="페이지 2">2</button>';
+                      }, {once:true});</script>''')
+                    self.assertEqual(page.get_by_role('button', name='페이지 2', exact=True).count(), 0)
+                    prepare_pagination(page, check_stopped=lambda: None, timeout=3000)
+                    self.assertTrue(page.get_by_role('button', name='페이지 2', exact=True).is_visible())
+                    self.assertGreater(catalog_bottom_snapshot(page)['scroll_y'], 0)
                 finally:
                     context.close()
             finally:

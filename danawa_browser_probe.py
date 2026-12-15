@@ -13,7 +13,7 @@ from collections import Counter
 from danawa_catalog_collection import PageKey, PageObservation, category_id, request_key
 from danawa_document_audit import inspect_document
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
-                                  catalog_bottom_snapshot, SORT_LABELS, SIZE_LABEL)
+                                  catalog_bottom_snapshot, prepare_pagination, SORT_LABELS, SIZE_LABEL)
 from danawa_rsc import CatalogSchemaError, parse_catalog, require
 from danawa_rsc_csv import preview_rows
 from danawa_request_diagnostics import rejection_profile
@@ -228,6 +228,15 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
                     check_stopped()
                     require(same_catalog(page.url), 'Unexpected navigation after scroll')
                 return result
+            if action == 'page2':
+                phase('pagination_prepare')
+                try:
+                    prepare_pagination(page, check_stopped=check_stopped, timeout=TIMEOUT)
+                except CatalogSchemaError as exc:
+                    check_stopped()
+                    details = json.dumps(pagination_snapshot(page), ensure_ascii=True)
+                    raise CatalogSchemaError(f'{exc}; pagination={details}') from exc
+                check_stopped()
             # Register listeners before the single click. A timeout is not
             # permission to retry or relax request validation.
             tracing = True
@@ -261,7 +270,8 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
             check_stopped()
             phase('dom_parity')
             wait_for_catalog_dom(page, key.sort, key.size,
-                                 [p.code for p in observation.page.products], timeout=TIMEOUT)
+                                 [p.code for p in observation.page.products], timeout=TIMEOUT,
+                                 page_number=key.page if action == 'page2' else None)
             check_stopped()
             require(same_catalog(page.url), 'Unexpected navigation after interaction')
             phase('csv_preview')
@@ -272,7 +282,8 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
                     'total_count': observation.page.total_count,
                     'total_pages': observation.page.total_pages,
                     'initial_dom_products': before['catalog_product_candidates'],
-                    'dom_order_verified': True, 'history_written': False, 'production_ready': False,
+                    'dom_order_verified': True, 'page_indicator_verified': action == 'page2',
+                    'history_written': False, 'production_ready': False,
                     'elapsed_seconds': round(monotonic() - started, 3),
                     'catalog_events': trace.summary()}
         finally:
