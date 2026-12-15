@@ -2,7 +2,7 @@
 import os
 import unittest
 
-from danawa_browser_steps import apply_action, wait_for_catalog_dom
+from danawa_browser_steps import apply_action, wait_for_catalog_dom, pagination_snapshot
 
 HTML = '''<base href="https://prod.danawa.com/">
 <button role="tab" aria-selected="true">인기상품순</button>
@@ -56,5 +56,35 @@ class BrowserDomFixtureTests(unittest.TestCase):
                                 wait_for_catalog_dom(page, sort, size, list(reversed(ids)), timeout=200)
                         finally:
                             context.close()
+            finally:
+                browser.close()
+
+
+    def test_pagination_snapshot_only_reports_visible_safe_controls(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    page.set_content('''<button aria-label="2페이지">2</button>
+                        <button aria-current="page">1</button>
+                        <button hidden>3</button>
+                        <a href="https://example.org/private-token">private-token</a>
+                        <button class="pagination-item" aria-label="private-label">private-text</button>''')
+                    report = pagination_snapshot(page)
+                    self.assertEqual(len(report['controls']), 3)
+                    self.assertEqual(report['controls'][0]['label'], '2페이지')
+                    self.assertEqual(report['controls'][1]['current'], 'page')
+                    self.assertTrue(report['controls'][2]['pagination_marker'])
+                    self.assertNotIn('private', str(report))
+                finally:
+                    context.close()
             finally:
                 browser.close()

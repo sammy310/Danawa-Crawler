@@ -200,3 +200,13 @@ Timeout at ui_click은 UI 조작 자체가 반환되지 않았음을, Timeout at
     python danawa_browser_probe.py --action new --confirm-permitted
 
 실패 로그의 rejected_request_profiles를 확인하면 페이지 값 타입, 카테고리 매핑, 필터, 옵션, 인수 형태 중 어떤 조건에서 거부되었는지 구분할 수 있습니다. 실제 원인 수정 여부는 후속 관측으로 판단합니다.
+
+
+### DC-14B-3B-5: 실제 NEW 및 90개 표시 성공, 페이지 이동 진단
+
+사용자 로컬 실행 결과 NEW 첫 페이지 30개(3.250초), BEST 첫 페이지 90개(4.138초)는 요청/응답, 파싱, 화면 대표 ID 순서, CSV 미리보기까지 성공했습니다. BEST 2페이지(30개)는 ui_click에서 시간 초과되었으며 일치하는 상품 조회 요청이 없었습니다. 기존 최초 HTML에도 접근성 이름이 정확히 2인 버튼/링크가 존재하지 않았습니다. 실제 렌더링 이후의 페이지 이동 UI는 아직 확인되지 않았습니다.
+
+    git pull --ff-only
+    python danawa_browser_probe.py --action inspect-pagination --confirm-permitted
+
+위 진단은 정상 초기 페이지를 열어 화면에 존재하는 페이지 이동 후보의 제한된 속성을 읽기만 합니다. 버튼 클릭이나 추가 페이지 이동은 하지 않습니다. 기존 page2 진단이 시간 초과하면 동일한 스냅샷을 실패 로그에 추가합니다. 원문 HTML, href, 임의 문자열 및 요청 데이터는 출력하지 않습니다. 선택자를 추정하여 변경하지 않았으며 운영 크롤러 및 가격 이력은 변경하지 않았습니다.

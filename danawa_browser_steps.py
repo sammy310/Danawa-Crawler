@@ -40,3 +40,46 @@ def wait_for_catalog_dom(page, sort, size, product_ids, timeout=20000):
         return actual.length === ids.length && actual.every((id, i) => id === ids[i]);
     }''', arg={'sortLabel': SORT_LABELS[sort], 'sizeLabel': SIZE_LABEL,
                 'size': size, 'ids': [str(code) for code in product_ids]}, timeout=timeout)
+
+
+def pagination_snapshot(page):
+    """Inspect current rendered controls, without clicks or page navigation.
+
+    Return only bounded, known pagination-shaped text and attribute values.
+    Do not output links, full DOM, raw arbitrary text or request data.
+    """
+    return page.evaluate('''() => {
+        const visible = el => el.getClientRects().length > 0 &&
+            getComputedStyle(el).visibility === 'visible';
+        const knownLabel = s => {
+            s = (s || '').trim().replace(/\\s+/g, ' ');
+            return /^(?:[0-9]{1,4}|[0-9]{1,4}\\s*페이지|페이지\\s*[0-9]{1,4}|(?:다음|이전|첫|마지막|현재)\\s*(?:페이지)?|더\\s*보기|상품\\s*더\\s*보기|next(?: page)?|previous(?: page)?|page\\s*[0-9]{1,4})$/i.test(s)
+                ? s : null;
+        };
+        const candidates = [];
+        const controls = document.querySelectorAll(
+            'button,a,[role="button"],[role="link"],[aria-current],[tabindex]');
+        for (const el of controls) {
+            if (!visible(el)) continue;
+            const text = knownLabel(el.textContent);
+            const label = knownLabel(el.getAttribute('aria-label'));
+            const current = el.getAttribute('aria-current');
+            const testId = el.getAttribute('data-testid') || '';
+            const paginationMarker = /paginat|paging|page[-_]?number|page[-_]?button/i.test(
+                testId + ' ' + String(el.className || ''));
+            if (!text && !label && current !== 'page' && !paginationMarker) continue;
+            const role = el.getAttribute('role');
+            candidates.push({
+                tag: el.tagName.toLowerCase(),
+                role: ['button','link','tab','navigation'].includes(role) ? role : null,
+                text, label, current: ['page','true','false'].includes(current) ? current : null,
+                disabled: el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true',
+                pagination_marker: paginationMarker
+            });
+            if (candidates.length >= 60) break;
+        }
+        return {controls: candidates, capped: candidates.length === 60,
+                catalog_titles: [...document.querySelectorAll(
+                    '.dnw-product-list .dnw-product-info [data-testid="ProductListTitle"] a[href]')]
+                    .filter(visible).length};
+    }''')
