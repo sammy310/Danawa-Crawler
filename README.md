@@ -316,3 +316,13 @@ CPU의 기존 CrawlingCategory.csv 설정은 BEST 4페이지입니다. 기본 2�
     python danawa_browser_collection.py --best-pages 4 --confirm-permitted
 
 실제 105개 화면에서 새 검증이 성공하는지는 아직 확인되지 않았습니다.
+
+
+### DC-14B-3B-4: 비정규 추가 제목 링크 분리
+
+사용자 실행에서 BEST 90개 응답과 화면의 상대 순서가 완전히 일치했습니다(90/90, 누락 0, 중복 0, 정렬/크기 일치). 화면 제목 105개 중 나머지 15개 모두 정규 상품 URL 형식이 아니어서 기존 검증이 실패했습니다. 링크의 실제 유형은 아직 확인되지 않았습니다.
+
+제한된 연속 미리보기의 allow_extra_titles 모드에서는 응답에 속하지 않는 비정규 링크를 검증 데이터에서 분리하고 유형별 개수만 보고합니다. 링크를 방문하거나 재해석하지 않으며, 원문 URL과 상품 코드도 출력하지 않습니다. 정규 응답 ID의 누락, 중복, 순서 불일치, 정렬/크기/페이지 불일치는 계속 실패합니다. 비정규 링크가 응답 ID를 pcode로 명시하면 모호한 링크로 분류하여 실패합니다. 단일 probe의 전체 일치 및 URL 규격 검증은 유지합니다. 새 진단 항목 invalid_link_reasons, ambiguous_expected_links를 추가합니다. 오프라인 fixture에 정규 90개와 비정규 추가 15개, 모호한 응답 ID, 엄격 모드 거부를 추가했습니다. 운영 크롤러 및 가격 이력은 변경하지 않았으며 실제 온라인 성공은 아직 미검증입니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --best-pages 4 --confirm-permitted

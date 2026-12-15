@@ -317,6 +317,40 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     with self.assertRaises(TimeoutError):
                         wait_for_catalog_dom(page, 'BEST', 90, expected, timeout=200,
                                              allow_extra_titles=True, page_number=2)
+                    # Reproduce live 105 titles: 90 canonical response links
+                    # plus 15 unrelated noncanonical links.
+                    page.evaluate("""() => {
+                        const links = document.querySelectorAll(
+                            '#productListArea .dnw-product-list > .dnw-catalog-item a');
+                        for (let i=20; i<35; i++) {
+                            links[i].href = i < 25 ? 'https://example.org/offer'
+                                : i < 30 ? 'https://prod.danawa.com/other/'
+                                : 'https://prod.danawa.com/info/';
+                        }
+                    }""")
+                    report = wait_for_catalog_dom(page, 'BEST', 90, expected,
+                                                  allow_extra_titles=True, page_number=1)
+                    self.assertEqual((report['actual_titles'], report['matched_titles'],
+                                      report['invalid_links']), (105, 90, 15))
+                    self.assertEqual(report['invalid_link_reasons'],
+                                     {'other_origin': 5, 'other_path': 5, 'pcode_count': 5})
+                    self.assertEqual(report['ambiguous_expected_links'], 0)
+                    with self.assertRaises(TimeoutError):
+                        wait_for_catalog_dom(page, 'BEST', 90, expected, timeout=200)
+                    # Even with every expected ID still visible, reject
+                    # an extra malformed link explicitly claiming one.
+                    page.evaluate("""() => {
+                        document.querySelectorAll(
+                            '#productListArea .dnw-product-list > .dnw-catalog-item a')[20]
+                            .href = 'https://example.org/info/?pcode=1';
+                    }""")
+                    report = catalog_dom_report(page, 'BEST', 90, expected)
+                    self.assertTrue(report['response_order_verified'])
+                    self.assertEqual(report['ambiguous_expected_links'], 1)
+                    with self.assertRaises(TimeoutError):
+                        wait_for_catalog_dom(page, 'BEST', 90, expected, timeout=200,
+                                             allow_extra_titles=True)
+                    page.evaluate('(ids) => render(ids)', actual)
                     page.evaluate("""() => {
                         document.querySelector('#productListArea .dnw-product-list > .dnw-catalog-item a')
                             .href = 'https://example.org/info/?pcode=1';

@@ -32,15 +32,26 @@ DOM_COMPARISON = '''({sortLabel, sizeLabel, size, ids, selector, pageNumber}) =>
     const pageMatches = pageNumber === null ||
         (active.length === 1 && active[0].getAttribute('aria-label') === '페이지 ' + pageNumber);
     const links = [...document.querySelectorAll(selector)].filter(visible);
+    const expected = new Set(ids);
+    const invalidReasons = {};
+    let ambiguousExpectedLinks = 0;
     const actual = links.map(a => {
+        let reason;
         try {
             const url = new URL(a.href);
             const codes = url.searchParams.getAll('pcode');
-            return url.origin === 'https://prod.danawa.com' && url.pathname === '/info/' &&
-                codes.length === 1 && /^[1-9][0-9]*$/.test(codes[0]) ? codes[0] : null;
-        } catch (_) { return null; }
+            if (url.origin !== 'https://prod.danawa.com') reason = 'other_origin';
+            else if (url.pathname !== '/info/') reason = 'other_path';
+            else if (codes.length !== 1) reason = 'pcode_count';
+            else if (!/^[1-9][0-9]*$/.test(codes[0])) reason = 'pcode_format';
+            else return codes[0];
+            // A malformed link claiming a response ID is ambiguous, not
+            // an unrelated extra. Do not follow or resolve such links.
+            if (codes.some(code => expected.has(code))) ambiguousExpectedLinks++;
+        } catch (_) { reason = 'unparseable'; }
+        invalidReasons[reason] = (invalidReasons[reason] || 0) + 1;
+        return null;
     });
-    const expected = new Set(ids);
     const matched = actual.filter(id => expected.has(id));
     const uniqueMatches = new Set(matched);
     const validExpected = expected.size === ids.length && ids.length > 0;
@@ -51,6 +62,8 @@ DOM_COMPARISON = '''({sortLabel, sizeLabel, size, ids, selector, pageNumber}) =>
             duplicate_expected_titles: matched.length - uniqueMatches.size,
             extra_titles: actual.length - matched.length,
             invalid_links: actual.filter(id => id === null).length,
+            invalid_link_reasons: invalidReasons,
+            ambiguous_expected_links: ambiguousExpectedLinks,
             response_order_verified: orderMatches,
             sort_verified: tabs.length === 1,
             size_verified: sizes.length === 1 && sizes[0].value === String(size),
@@ -76,16 +89,18 @@ def wait_for_catalog_dom(page, sort, size, product_ids, timeout=20000, *,
     """Validate all response IDs exactly once in order, plus sort/size/page.
 
     Strict full equality is the default. The bounded collection preview can
-    explicitly allow valid, non-response title links. Those links are counted
-    but are never used as price observations.
+    explicitly allow unrelated title links, even if they do not use the
+    canonical product URL format. They are counted but never followed or
+    used as price observations. Malformed links claiming expected IDs fail.
     """
     args = dom_comparison_args(sort, size, product_ids, page_number)
     args['allowExtraTitles'] = allow_extra_titles is True
     predicate = '''arg => {
         const report = (''' + DOM_COMPARISON + ''')(arg);
         if (!report.sort_verified || !report.size_verified || !report.page_matches ||
-            !report.response_order_verified || report.invalid_links !== 0 ||
-            (!arg.allowExtraTitles && report.extra_titles !== 0)) return false;
+            !report.response_order_verified || report.ambiguous_expected_links !== 0 ||
+            (!arg.allowExtraTitles && (report.extra_titles !== 0 ||
+                                      report.invalid_links !== 0))) return false;
         return {...report, match_mode: report.extra_titles === 0
             ? 'exact' : 'ordered_response_with_extra_titles'};
     }'''
