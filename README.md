@@ -380,3 +380,19 @@ RAM/SSD 제한 미리보기는 각각 10.557초/16.742초에 성공했습니다.
     python danawa_browser_collection.py --category SSD --best-pages 2 --audit-history --confirm-permitted
 
 사용자에게 필요한 보고 항목은 history_audit.identity_audit입니다. 신규 테스트 2개. 운영 및 외부 실행 환경은 아직 검증하지 않았습니다.
+
+
+### DC-14B-4C: RAM/SSD 기존 설정 범위 및 대표 ID 보존
+
+SSD의 실제 재검증(14.585초, 251개 고유 대표 ID)은 23개 공유 구성원이 6개 연결 그룹 및 12개 대표 ID에서 발생함을 확인했습니다. 모든 그룹의 구성원 집합, 이름, CSV 값이 일치하고 관측된 공통 하위 옵션 필드 차이가 없었습니다. 각 그룹에는 동일 이름/최신 값의 과거 행 집합도 존재합니다. 이는 현재 관측의 동등성을 나타낼 뿐 영구 ID 동등성을 증명하지 않습니다. 기존 대표 ID별 행을 보존하고 미등록 ID는 별도 행 후보로 유지합니다. 자동 병합, 삭제, 과거 이력 이동은 하지 않습니다.
+
+기존 CrawlingCategory.csv의 CPU 4, RAM 10, SSD 5 BEST 페이지 범위를 명시적 옵션으로 검증할 수 있도록 확장합니다. 기본 2페이지는 유지합니다. 페이지 2~10의 정확한 접근성 이름을 사용하며 순차 이동, 응답/DOM 검증, 실제 페이지 수에 따른 자연 종료, 설정 상한, 접근 거부 중단은 그대로 유지합니다. 최대 12회 UI 조작이며 자동 재시도나 추가 카테고리 실행은 하지 않습니다. 기존 RAM 관측 668개 기준 BEST는 8페이지(마지막 38개), NEW 포함 최대 758행, SSD 관측 1041개 기준 BEST 5페이지, NEW 포함 540행입니다. 실제 상품 수가 변하면 결과도 달라집니다.
+
+회귀 테스트는 RAM의 부분 마지막 페이지, SSD 상한, 두 자리 페이지 키 및 Chromium 3~10 순차 페이지 이동을 검사합니다. 가격 이력 감사와 대표 관계 감사는 유지하고 운영 워크플로와 CSV는 변경하지 않습니다. 실제 확장 범위는 아직 검증되지 않았습니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category RAM --best-pages 10 --audit-history --confirm-permitted
+
+RAM 결과를 검토한 후 별도로:
+
+    python danawa_browser_collection.py --category SSD --best-pages 5 --audit-history --confirm-permitted

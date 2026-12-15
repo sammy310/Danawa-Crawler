@@ -228,7 +228,7 @@ class BrowserDomFixtureTests(unittest.TestCase):
                 browser.close()
 
 
-    def test_sequential_page3_page4_controls_and_current_page(self):
+    def test_sequential_page3_through_page10_controls_and_current_page(self):
         from playwright.sync_api import sync_playwright, TimeoutError
         with sync_playwright() as pw:
             options = {'headless': True}
@@ -244,7 +244,7 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     page.set_content(HTML)
                     page.evaluate('''() => {
                         const second = document.querySelector('#second');
-                        for (const n of [3,4]) {
+                        for (const n of [3,4,5,6,7,8,9,10]) {
                             const button = document.createElement('button');
                             button.setAttribute('aria-label', '페이지 ' + n);
                             button.textContent = n;
@@ -257,7 +257,7 @@ class BrowserDomFixtureTests(unittest.TestCase):
                         }
                     }''')
                     apply_action(page, 'page2')
-                    for n in (3,4):
+                    for n in range(3,11):
                         prepare_pagination(page, check_stopped=lambda: None,
                                            current_page=n-1, target_page=n, timeout=3000)
                         apply_action(page, f'page{n}')

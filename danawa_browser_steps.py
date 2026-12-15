@@ -2,6 +2,7 @@
 
 SORT_LABELS = {'BEST': '인기상품순', 'NEW': '신상품순'}
 SIZE_LABEL = '페이지당 아이템 개수'
+MAX_PREVIEW_PAGE = 10
 PRIMARY_TITLE_SELECTOR = ('#productListArea .dnw-product-list > .dnw-catalog-item > '
                           '.dnw-product-list-item > .dnw-product-info '
                           '[data-testid="ProductListTitle"] a[href]')
@@ -12,8 +13,8 @@ def apply_action(page, action):
         page.get_by_role('tab', name=SORT_LABELS['NEW'], exact=True).click()
     elif action == 'size90':
         page.get_by_label(SIZE_LABEL, exact=True).select_option('90')
-    elif action in ('page2', 'page3', 'page4'):
-        page.get_by_role('button', name=f'페이지 {action[-1]}', exact=True).click()
+    elif action in tuple(f'page{n}' for n in range(2, MAX_PREVIEW_PAGE + 1)):
+        page.get_by_role('button', name=f'페이지 {action[4:]}', exact=True).click()
     else:
         raise ValueError('Unsupported browser action')
 
@@ -178,7 +179,7 @@ def prepare_pagination(page, *, check_stopped, timeout=20000, current_page=1, ta
     from time import monotonic
     from danawa_rsc import require
     require(type(current_page) is int and type(target_page) is int
-            and 1 <= current_page < target_page <= 4 and target_page == current_page + 1,
+            and 1 <= current_page < target_page <= MAX_PREVIEW_PAGE and target_page == current_page + 1,
             'Unsupported pagination transition')
     current = page.get_by_role('button', name=f'페이지 {current_page}', exact=True)
     target = page.get_by_role('button', name=f'페이지 {target_page}', exact=True)

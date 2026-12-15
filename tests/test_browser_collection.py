@@ -159,9 +159,9 @@ class BrowserCollectionTests(unittest.TestCase):
                                  plan_for(2, category=category))
 
     def test_new_categories_cannot_exceed_scope_or_mix_observations(self):
-        for category in ('RAM', 'SSD'):
+        for category, cap in (('RAM', 10), ('SSD', 5)):
             with self.assertRaises(CatalogSchemaError):
-                plan_for(3, category=category)
+                plan_for(cap + 1, category=category)
             provider = BrowserPageProvider(lambda *args: self.fail('unexpected action'),
                                            category=category)
             with self.assertRaises(CatalogSchemaError):
@@ -175,3 +175,38 @@ class BrowserCollectionTests(unittest.TestCase):
             category='RAM')
         with self.assertRaisesRegex(CatalogSchemaError, 'Invalid warmup observation'):
             provider.fetch(plan_for(2, category='RAM')[0])
+
+
+    def test_ram_full_scope_stops_at_partial_final_page(self):
+        calls = []
+        def transition(action, key):
+            calls.append((action, key))
+            start = (key.page - 1) * key.size + 1
+            obs = observation(key.sort, key.page,
+                              range(start, min(668, start + key.size - 1) + 1),
+                              668, size=key.size)
+            return replace(obs, key=key)
+        preview = collect_category(CategorySpec('RAM', '112752', 10),
+                                   BrowserPageProvider(transition, category='RAM', best_pages=10))
+        self.assertEqual([a for a, _ in calls],
+                         ['new', 'size90', 'best', *(f'page{n}' for n in range(2,9))])
+        self.assertEqual((preview.raw_rows, len(preview.rows), preview.new_best_overlap),
+                         (758, 668, 90))
+        self.assertEqual(preview.requested_pages[-1].page, 8)
+
+    def test_ssd_full_scope_stops_at_configured_cap(self):
+        calls = []
+        def transition(action, key):
+            calls.append((action, key))
+            start = 1 if key.sort == 'NEW' else 101 + (key.page - 1) * 90
+            obs = observation(key.sort, key.page, range(start, start + key.size),
+                              1041, size=key.size)
+            return replace(obs, key=key)
+        preview = collect_category(CategorySpec('SSD', '112760', 5),
+                                   BrowserPageProvider(transition, category='SSD', best_pages=5))
+        self.assertEqual([a for a, _ in calls],
+                         ['new', 'size90', 'best', 'page2', 'page3', 'page4', 'page5'])
+        self.assertEqual((preview.raw_rows, len(preview.rows)), (540, 540))
+
+    def test_two_digit_page_action_in_full_ram_plan(self):
+        self.assertEqual(plan_for(10, category='RAM')[-1], PageKey('112752','BEST',10,90))
