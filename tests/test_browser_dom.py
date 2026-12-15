@@ -1,0 +1,60 @@
+"""Optional offline Chromium fixture; no navigation or real HTTP requests."""
+import os
+import unittest
+
+from danawa_browser_steps import apply_action, wait_for_catalog_dom
+
+HTML = '''<base href="https://prod.danawa.com/">
+<button role="tab" aria-selected="true">인기상품순</button>
+<button role="tab" aria-selected="false">신상품순</button>
+<select aria-label="페이지당 아이템 개수"><option>30</option><option>90</option></select>
+<button id="second">2</button><div class="dnw-product-list"></div><script>
+function render(ids) {
+    document.querySelector('.dnw-product-list').innerHTML = ids.map(id =>
+        '<div class="dnw-product-info"><div data-testid="ProductListTitle">'
+        + '<a href="/info/?pcode=' + id + '">Product</a></div></div>').join('');
+}
+render([1,2]);
+const tabs=document.querySelectorAll('[role=tab]');
+tabs[1].onclick=()=>{
+    tabs[0].setAttribute('aria-selected','false');
+    tabs[1].setAttribute('aria-selected','true');
+    setTimeout(()=>render([3,4]),100);
+};
+document.querySelector('select').onchange=()=>render([5,6,7]);
+document.querySelector('#second').onclick=()=>render([8,9]);
+</script>'''
+
+
+@unittest.skipUnless(os.getenv('DANAWA_TEST_BROWSER') == '1',
+                     'optional offline Chromium fixture')
+class BrowserDomFixtureTests(unittest.TestCase):
+    def test_actions_and_response_order(self):
+        from playwright.sync_api import sync_playwright, TimeoutError
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                for action, sort, size, ids in [
+                    ('new', 'NEW', 30, [3, 4]),
+                    ('size90', 'BEST', 90, [5, 6, 7]),
+                    ('page2', 'BEST', 30, [8, 9]),
+                ]:
+                    with self.subTest(action=action):
+                        context = browser.new_context(service_workers='block', offline=True)
+                        try:
+                            page = context.new_page()
+                            page.route('**/*', lambda route: route.abort())
+                            page.set_content(HTML)
+                            wait_for_catalog_dom(page, 'BEST', 30, [1, 2])
+                            apply_action(page, action)
+                            wait_for_catalog_dom(page, sort, size, ids)
+                            with self.assertRaises(TimeoutError):
+                                wait_for_catalog_dom(page, sort, size, list(reversed(ids)), timeout=200)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()

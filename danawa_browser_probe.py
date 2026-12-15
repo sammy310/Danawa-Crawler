@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from danawa_catalog_collection import PageKey, PageObservation, category_id, request_key
 from danawa_document_audit import inspect_document
+from danawa_browser_steps import apply_action, wait_for_catalog_dom, SORT_LABELS, SIZE_LABEL
 from danawa_rsc import CatalogSchemaError, parse_catalog, require
 from danawa_rsc_csv import preview_rows
 
@@ -71,6 +72,8 @@ def expected_key(action):
         return PageKey('112747', 'NEW', 1, 30)
     if action == 'size90':
         return PageKey('112747', 'BEST', 1, 90)
+    if action == 'page2':
+        return PageKey('112747', 'BEST', 2, 30)
     raise CatalogSchemaError('Unsupported probe action')
 
 
@@ -104,10 +107,11 @@ def run_probe(action, *, headless=False, permitted=False):
             check_stopped()
             require(same_catalog(page.url), 'Unexpected navigation')
             page.locator('.dnw-product-list [data-testid="ProductListTitle"] a').first.wait_for(state='visible')
-            sort_best = page.locator('button[aria-selected="true"]').get_by_text('인기상품순', exact=True)
+            sort_best = page.get_by_role('tab', name=SORT_LABELS['BEST'], exact=True)
             # Verify the known initial state before triggering one interaction.
             expect(sort_best).to_be_visible(timeout=TIMEOUT)
-            size = page.get_by_label('페이지당 아이템 개수', exact=True)
+            expect(sort_best).to_have_attribute('aria-selected', 'true', timeout=TIMEOUT)
+            size = page.get_by_label(SIZE_LABEL, exact=True)
             expect(size).to_have_value('30', timeout=TIMEOUT)
             before = inspect_document(page.content(), URL)
             require(before['catalog_product_candidates'] == 30
@@ -115,13 +119,14 @@ def run_probe(action, *, headless=False, permitted=False):
                     'Initial DOM does not match observed baseline')
             check_stopped()
             with page.expect_response(lambda response: is_target_response(response, key), timeout=TIMEOUT) as info:
-                if action == 'new':
-                    page.get_by_text('신상품순', exact=True).click()
-                else:
-                    size.select_option('90')
+                apply_action(page, action)
             check_stopped()
             observation = decode_observation(info.value, key)
             check_stopped()
+            wait_for_catalog_dom(page, key.sort, key.size,
+                                 [p.code for p in observation.page.products], timeout=TIMEOUT)
+            check_stopped()
+            require(same_catalog(page.url), 'Unexpected navigation after interaction')
             rows = preview_rows(observation.page)
             # No persistence: report counts only, not raw headers or prices.
             return {'category': 'CPU', 'action': action, 'sort': key.sort,
@@ -129,14 +134,14 @@ def run_probe(action, *, headless=False, permitted=False):
                     'total_count': observation.page.total_count,
                     'total_pages': observation.page.total_pages,
                     'initial_dom_products': before['catalog_product_candidates'],
-                    'history_written': False, 'production_ready': False}
+                    'dom_order_verified': True, 'history_written': False, 'production_ready': False}
         finally:
             browser.close()
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--action', choices=('new', 'size90'), default='new')
+    cli.add_argument('--action', choices=('new', 'size90', 'page2'), default='new')
     cli.add_argument('--headless', action='store_true')
     cli.add_argument('--confirm-permitted', action='store_true',
                      help='Only set after confirming applicable automation/access conditions')

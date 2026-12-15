@@ -53,3 +53,10 @@ class BrowserProbeTests(unittest.TestCase):
         key = expected_key('size90')
         self.assertTrue(is_target_response(response(sort='BEST', size=90), key))
         self.assertEqual(decode_observation(response(sort='BEST', size=90), key).page.page_size, 90)
+
+    def test_page2_key_and_matching(self):
+        key = expected_key('page2')
+        self.assertEqual((key.sort, key.page, key.size), ('BEST', 2, 30))
+        self.assertTrue(is_target_response(response(sort='BEST', page=2), key))
+        self.assertFalse(is_target_response(response(sort='BEST', page=1), key))
+        self.assertFalse(is_target_response(response(sort='NEW', page=2), key))
