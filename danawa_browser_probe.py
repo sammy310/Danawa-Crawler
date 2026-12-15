@@ -34,15 +34,15 @@ def guard_status(status):
     require(status == 200, f'Unexpected HTTP status {status}')
 
 
-def same_catalog(url):
+def same_catalog(url, expected_category='112747'):
     try:
-        return category_id(url) == '112747'
+        return category_id(url) == expected_category
     except (ValueError, TypeError):
         return False
 
 
 def is_target_response(response, key):
-    if not same_catalog(response.url):
+    if not same_catalog(response.url, key.category_id):
         return False
     # A refusal on the catalog endpoint must not be treated as a timeout
     # just because the refused request does not have a matching body.
@@ -69,7 +69,7 @@ class ActionTrace:
         self.rejections = Counter()
 
     def classify(self, req):
-        if not same_catalog(req.url) or req.method != 'POST':
+        if not same_catalog(req.url, self.key.category_id) or req.method != 'POST':
             return None
         try:
             actual = request_key({'method': req.method, 'url': req.url,

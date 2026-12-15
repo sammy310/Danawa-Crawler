@@ -6,6 +6,7 @@ from unittest.mock import patch
 from danawa_browser_probe import (URL, ActionTrace, ProbeStopped, decode_observation,
                                   expected_key, guard_status, is_target_response, run_probe)
 from danawa_rsc import CatalogSchemaError
+from danawa_catalog_collection import PageKey
 from test_rsc_catalog import item, source
 
 
@@ -121,3 +122,30 @@ class BrowserProbeTests(unittest.TestCase):
         trace.response(get)
         self.assertEqual(trace.summary(), {'counts': {
             'request_matched': 1, 'response_matched': 1}, 'http_statuses': {403: 1}})
+
+
+    def test_response_and_trace_bound_to_selected_category(self):
+        for code, inner in (('112752','752'), ('112760','760')):
+            with self.subTest(code=code):
+                url = 'https://prod.danawa.com/list/?cate=' + code
+                key = PageKey(code, 'NEW', 1, 30)
+                r = response(url=url)
+                args = json.loads(r.request.post_data)
+                args[0]['categoryCode'] = inner
+                r.request.post_data = json.dumps(args)
+                self.assertTrue(is_target_response(r, key))
+                self.assertFalse(is_target_response(r, expected_key('new')))
+                self.assertEqual(decode_observation(r, key).key, key)
+                trace = ActionTrace(key)
+                trace.request(r.request)
+                trace.response(r)
+                trace.request(response().request)
+                self.assertEqual(trace.summary()['counts'],
+                                 {'request_matched': 1, 'response_matched': 1})
+                args[0]['categoryCode'] = '747'
+                r.request.post_data = json.dumps(args)
+                self.assertFalse(is_target_response(r, key))
+                r.status = 403
+                self.assertTrue(is_target_response(r, key))
+                with self.assertRaises(ProbeStopped):
+                    decode_observation(r, key)

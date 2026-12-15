@@ -1,4 +1,4 @@
-"""Bounded CPU-only browser collection preview, not a production crawler.
+"""Bounded CPU/RAM/SSD browser collection preview, not a production crawler.
 
 One normal browser session, at most six UI actions. No replay, retries,
 identity changes, history writes or scheduled execution. Only run where
@@ -11,13 +11,13 @@ from time import monotonic
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from danawa_browser_probe import (URL, TIMEOUT, DENIAL, ActionTrace, guard_status,
+from danawa_browser_probe import (TIMEOUT, DENIAL, ActionTrace, guard_status,
                                   same_catalog, is_target_response, decode_observation)
 from danawa_browser_steps import (apply_action, prepare_pagination, wait_for_catalog_dom,
                                   catalog_dom_report,
                                   SORT_LABELS, SIZE_LABEL)
 from danawa_catalog_collection import (CategorySpec, PageKey, collect_category,
-                                       read_categories)
+                                       read_categories, OBSERVED_CODES)
 from danawa_rsc import CatalogSchemaError, require
 from danawa_history_audit import read_history, compare_collection_history
 from danawa_browser_readiness import (CatalogActivity, initial_catalog_ids, ui_snapshot,
@@ -26,13 +26,16 @@ from danawa_browser_readiness import (CatalogActivity, initial_catalog_ids, ui_s
 SPEC = CategorySpec('CPU', '112747', 2)
 WARMUP = PageKey('112747', 'NEW', 1, 30)
 MAX_BEST_PAGES = 4
+PREVIEW_SCOPES = {'CPU': ('112747', 4), 'RAM': ('112752', 2), 'SSD': ('112760', 2)}
 
 
-def plan_for(best_pages):
-    require(type(best_pages) is int and 1 <= best_pages <= MAX_BEST_PAGES,
-            'CPU preview supports only 1 through 4 BEST pages')
-    return (PageKey('112747', 'NEW', 1, 90),
-            *(PageKey('112747', 'BEST', n, 90) for n in range(1, best_pages + 1)))
+def plan_for(best_pages, *, category='CPU'):
+    require(category in PREVIEW_SCOPES, 'Unverified preview category')
+    code, cap = PREVIEW_SCOPES[category]
+    require(code in OBSERVED_CODES and type(best_pages) is int and 1 <= best_pages <= cap,
+            'Preview exceeds category validation scope')
+    return (PageKey(code, 'NEW', 1, 90),
+            *(PageKey(code, 'BEST', n, 90) for n in range(1, best_pages + 1)))
 
 
 PLAN = plan_for(SPEC.best_page_cap)
@@ -44,9 +47,10 @@ class BrowserPageProvider:
     A failed action permanently invalidates this instance. No cached warmup
     data is substituted for a later BEST observation.
     """
-    def __init__(self, transition, *, best_pages=SPEC.best_page_cap):
+    def __init__(self, transition, *, best_pages=SPEC.best_page_cap, category='CPU'):
         self.transition = transition
-        self.plan = plan_for(best_pages)
+        self.plan = plan_for(best_pages, category=category)
+        self.warmup = PageKey(self.plan[0].category_id, 'NEW', 1, 30)
         self.index = 0
         self.failed = False
         self.observations = []
@@ -57,9 +61,9 @@ class BrowserPageProvider:
             require(self.index < len(self.plan) and key == self.plan[self.index],
                     'Unsupported or out-of-order browser collection key')
             if self.index == 0:
-                warmup = self.transition('new', WARMUP)
-                require(warmup.key == WARMUP and warmup.page.page == WARMUP.page
-                        and warmup.page.page_size == WARMUP.size, 'Invalid warmup observation')
+                warmup = self.transition('new', self.warmup)
+                require(warmup.key == self.warmup and warmup.page.page == self.warmup.page
+                        and warmup.page.page_size == self.warmup.size, 'Invalid warmup observation')
             action = ('size90' if self.index == 0 else 'best' if self.index == 1
                       else f'page{key.page}')
             result = self.transition(action, key)
@@ -74,16 +78,18 @@ class BrowserPageProvider:
 
 
 def run_collection(*, permitted=False, headless=False, progress=None,
-                   best_pages=SPEC.best_page_cap, audit_history=False):
+                   best_pages=SPEC.best_page_cap, audit_history=False, category='CPU'):
     require(permitted is True, 'Confirm permitted browser collection before running')
-    plan = plan_for(best_pages)
-    configured = read_categories('CrawlingCategory.csv')['CPU']
-    require(configured.category_id == SPEC.category_id and best_pages <= configured.best_page_cap,
-            'Preview exceeds configured CPU collection scope')
+    plan = plan_for(best_pages, category=category)
+    configured = read_categories('CrawlingCategory.csv')[category]
+    require(configured.category_id == plan[0].category_id and best_pages <= configured.best_page_cap,
+            'Preview exceeds configured category collection scope')
     spec = CategorySpec(configured.name, configured.category_id, best_pages)
+    url = f'https://prod.danawa.com/list/?cate={spec.category_id}'
+    history_path = Path('crawl_data') / f'{spec.name}.csv'
     history = None
     if audit_history:
-        with Path('crawl_data/CPU.csv').open(encoding='utf-8-sig', newline='') as handle:
+        with history_path.open(encoding='utf-8-sig', newline='') as handle:
             history_date, history = read_history(handle)
     from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeout
 
@@ -116,11 +122,11 @@ def run_collection(*, permitted=False, headless=False, progress=None,
             page.on('requestfinished', activity.finished)
             page.on('requestfailed', activity.finished)
             phase('initial_navigation')
-            initial = page.goto(URL, wait_until='domcontentloaded', timeout=TIMEOUT)
+            initial = page.goto(url, wait_until='domcontentloaded', timeout=TIMEOUT)
             require(initial is not None, 'Missing initial response')
             guard_status(initial.status)
             check_stopped()
-            require(same_catalog(page.url), 'Unexpected navigation')
+            require(same_catalog(page.url, spec.category_id), 'Unexpected navigation')
             phase('initial_dom')
             expect(page.get_by_role('tab', name=SORT_LABELS['BEST'], exact=True)).to_have_attribute(
                 'aria-selected', 'true', timeout=TIMEOUT)
@@ -170,7 +176,7 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                                                   page_number=key.page if key.page > 1 else None,
                                                   allow_extra_titles=True)
                     check_stopped()
-                    require(same_catalog(page.url), 'Unexpected navigation after interaction')
+                    require(same_catalog(page.url, spec.category_id), 'Unexpected navigation after interaction')
                     actions.append({'action': action, 'sort': key.sort, 'page': key.page,
                                     'size': key.size, 'products': len(obs.page.products),
                                     'total_count': obs.page.total_count,
@@ -201,7 +207,7 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                     page.remove_listener('response', trace.response)
                     page.remove_listener('requestfailed', trace.failed)
 
-            provider = BrowserPageProvider(transition, best_pages=best_pages)
+            provider = BrowserPageProvider(transition, best_pages=best_pages, category=category)
             preview = collect_category(spec, provider)
             check_stopped()
             audit = None
@@ -209,7 +215,7 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                 phase('history_audit')
                 audit = compare_collection_history(preview, provider.observations, history)
                 audit['history_latest_date'] = history_date
-                audit['history_path'] = 'crawl_data/CPU.csv'
+                audit['history_path'] = history_path.as_posix()
             check_stopped()
             phase('collection_complete')
             return {'category': spec.name, 'best_page_cap': spec.best_page_cap,
@@ -231,17 +237,19 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--confirm-permitted', action='store_true')
     cli.add_argument('--headless', action='store_true')
+    cli.add_argument('--category', choices=tuple(PREVIEW_SCOPES), default='CPU')
     cli.add_argument('--best-pages', type=int, choices=range(1, MAX_BEST_PAGES + 1),
                      default=SPEC.best_page_cap,
-                     help='CPU-only BEST page cap (default: 2; configured full plan: 4)')
+                     help='BEST page cap (default: 2; CPU max 4, RAM/SSD max 2)')
     cli.add_argument('--audit-history', action='store_true',
-                     help='Read-only comparison against local crawl_data/CPU.csv')
+                     help='Read-only comparison against the selected category history CSV')
     args = cli.parse_args()
     if not args.confirm_permitted:
         cli.error('Confirm permitted browser collection; no browser was started')
     try:
         result = run_collection(permitted=True, headless=args.headless,
                                 best_pages=args.best_pages, audit_history=args.audit_history,
+                                category=args.category,
                                 progress=lambda name, seconds: print(
                                     f'Phase: {name} ({seconds:.3f}s)', file=sys.stderr, flush=True))
         print(json.dumps(result, ensure_ascii=False, indent=2))

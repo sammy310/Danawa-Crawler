@@ -352,3 +352,19 @@ CPU의 기존 CrawlingCategory.csv 설정은 BEST 4페이지입니다. 기본 2�
     python danawa_browser_collection.py --best-pages 4 --audit-history --confirm-permitted
 
 온라인 요청은 추가하지 않으며 가격 이력 기록 및 운영 전환도 하지 않습니다.
+
+
+### DC-14B-4A: RAM/SSD 제한 미리보기
+
+CPU 전체 범위 및 이력 감사가 반복 성공했습니다. 최신 실제 감사(27.689초)는 440개 상품, 기존 ID 일치 421개, 최신 비교 가능 413개, 구조 일치 311개, 차이 102개 중 가격비교예정→가격 있음 74개, 가격 있음→가격 있음 28개였습니다. 보고된 차이는 판매 상태/순위/옵션 구성 변화와 양립하며 일괄 포맷 오류 증거는 없지만, 과거와 현재 비교만으로 변환기의 완전한 동등성을 입증할 수는 없습니다.
+
+기존에 HAR에서 확인한 RAM(112752/752), SSD(112760/760)만 명시적 --category 옵션으로 제한 검증할 수 있게 했습니다. CPU 기본 동작 및 최대 BEST 4페이지는 유지하고 RAM/SSD는 최대 2페이지로 제한합니다. 카테고리별 정확한 URL 및 요청 categoryCode, 응답/DOM/페이지/가격 형식 검증, 선택된 이력 파일 연결을 유지합니다. 다른 카테고리 응답이나 관측은 혼합하지 않습니다. 한 실행에 한 카테고리, 최대 네 번 UI 조작(RAM/SSD), 자동 재시도/가격 이력 기록 없음. 신규 카테고리 초기 HTML 및 UI 구조는 아직 실환경 미검증입니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category RAM --best-pages 2 --audit-history --confirm-permitted
+
+RAM 성공 및 감사 검토 후 별도 실행:
+
+    python danawa_browser_collection.py --category SSD --best-pages 2 --audit-history --confirm-permitted
+
+접근 거부 또는 검증 실패 시 중단하며 다른 카테고리로 자동 진행하지 않습니다. 운영 워크플로는 변경하지 않았습니다.

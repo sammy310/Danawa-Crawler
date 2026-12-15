@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from danawa_browser_collection import (BrowserPageProvider, PLAN, SPEC, WARMUP,
@@ -136,3 +137,41 @@ class BrowserCollectionTests(unittest.TestCase):
         for cap in (0, 5, True):
             with self.assertRaises(CatalogSchemaError):
                 plan_for(cap)
+
+
+    def test_ram_ssd_bounded_plans_and_category_identity(self):
+        for category, code in (('RAM', '112752'), ('SSD', '112760')):
+            with self.subTest(category=category):
+                calls = []
+                def transition(action, key):
+                    calls.append((action, key))
+                    start = 1 if key.sort == 'NEW' else 101 + (key.page - 1) * 90
+                    obs = observation(key.sort, key.page, range(start, start + key.size),
+                                      638, size=key.size)
+                    return replace(obs, key=key)
+                provider = BrowserPageProvider(transition, category=category)
+                preview = collect_category(CategorySpec(category, code, 2), provider)
+                self.assertEqual([action for action, _ in calls], ['new','size90','best','page2'])
+                self.assertTrue(all(key.category_id == code for _, key in calls))
+                self.assertEqual(preview.raw_rows, 270)
+                self.assertEqual(len(preview.rows), 270)
+                self.assertEqual(tuple(obs.key for obs in provider.observations),
+                                 plan_for(2, category=category))
+
+    def test_new_categories_cannot_exceed_scope_or_mix_observations(self):
+        for category in ('RAM', 'SSD'):
+            with self.assertRaises(CatalogSchemaError):
+                plan_for(3, category=category)
+            provider = BrowserPageProvider(lambda *args: self.fail('unexpected action'),
+                                           category=category)
+            with self.assertRaises(CatalogSchemaError):
+                provider.fetch(PLAN[0])
+        with self.assertRaises(CatalogSchemaError):
+            plan_for(2, category='VGA')
+
+    def test_wrong_category_warmup_rejected(self):
+        provider = BrowserPageProvider(
+            lambda action, key: observation('NEW', 1, range(1, 31), 638, size=30),
+            category='RAM')
+        with self.assertRaisesRegex(CatalogSchemaError, 'Invalid warmup observation'):
+            provider.fetch(plan_for(2, category='RAM')[0])
