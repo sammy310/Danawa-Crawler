@@ -338,3 +338,17 @@ CPU의 기존 CrawlingCategory.csv 설정은 BEST 4페이지입니다. 기본 2�
     python danawa_browser_collection.py --best-pages 4 --audit-history --confirm-permitted
 
 기존 로컬 CPU.csv가 없거나 형식이 잘못되면 브라우저 시작 전에 중단합니다. 실제 이력 비교 결과는 아직 확인되지 않았습니다.
+
+
+### DC-14B-3C-2: 가격 구조 차이 분류
+
+사용자의 CPU 수집 및 이력 감사 실행(26.573초)은 440개 고유 상품, 기존 ID 421개, 최신 관측 비교 가능 413개, 구조 일치 311개, 불일치 102개, 미등록 19개, 최신 관측 없음 8개, variant 후보 1개, 그룹 충돌 0개로 완료되었습니다. BEST 2페이지의 비정규 외부 도메인 링크 1개를 분리하고 응답 90개 전체 순서 검증도 통과했습니다. 기존 이력은 변경하지 않았습니다.
+
+기존 CPU.csv에서 사용자 로그의 불일치 ID 12개를 확인한 결과 이전 값은 모두 가격비교예정이었습니다. 그러나 새로운 값의 구조가 이전 보고에 없어 판매 상태 전환인지 변환 규칙 차이인지는 확정할 수 없습니다.
+
+이력 감사에 shape_change_counts(슬롯 수, 보이는 옵션 수, 숨김 슬롯, 옵션명, 순서, 순위 표식, 단위, 옵션 상태, 미분류), shape_availability_transitions(가격 있음/예정/혼합/표시 없음), shape_differences_by_source(NEW 우선 귀속), shape_examples(각 분류 최대 3개 가격 숫자 제외 구조 예시)를 추가했습니다. 변화 항목은 중복 집계될 수 있으며 원인 판정이나 자동 수정은 아닙니다. 상태 전환 집계는 불일치 상품마다 한 번만 집계합니다. 기존 비교 기준, 데이터 변환 및 수집 범위는 변경하지 않았습니다. 회귀 테스트 4개 추가. 실제 분류 결과는 다음 실행에서 확인해야 합니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --best-pages 4 --audit-history --confirm-permitted
+
+온라인 요청은 추가하지 않으며 가격 이력 기록 및 운영 전환도 하지 않습니다.

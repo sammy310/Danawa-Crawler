@@ -68,12 +68,61 @@ def shape(value):
     return tuple(slots)
 
 
+def shape_changes(old, new):
+    """Nonexclusive differences between parsed price shapes, not root causes.
+
+    Per-label comparisons avoid treating reordered variants as rank changes.
+    Status transitions refer to whole-cell availability, not variant identity.
+    """
+    old_visible = [slot for slot in old if slot != ('hidden',)]
+    new_visible = [slot for slot in new if slot != ('hidden',)]
+    old_labels = [slot[1] for slot in old_visible]
+    new_labels = [slot[1] for slot in new_visible]
+    changes = []
+    if len(old) != len(new):
+        changes.append('slot_count')
+    if len(old_visible) != len(new_visible):
+        changes.append('visible_option_count')
+    if tuple(i for i, slot in enumerate(old) if slot == ('hidden',)) != tuple(
+            i for i, slot in enumerate(new) if slot == ('hidden',)):
+        changes.append('hidden_slots')
+    if Counter(old_labels) != Counter(new_labels):
+        changes.append('option_labels')
+    elif old_labels != new_labels:
+        changes.append('option_order')
+    for index, label in ((0, 'rank_marker'), (2, 'unit'), (3, 'option_status')):
+        # Compare only labels with the same multiplicity on both sides.
+        for option in set(old_labels) & set(new_labels):
+            a = [slot[index] for slot in old_visible if slot[1] == option]
+            b = [slot[index] for slot in new_visible if slot[1] == option]
+            if len(a) == len(b) and Counter(a) != Counter(b):
+                changes.append(label)
+                break
+    if not changes and old != new:
+        changes.append('combined_or_unclassified')
+    return changes
+
+
+def availability(slots):
+    statuses = {slot[3] for slot in slots if slot != ('hidden',)}
+    if statuses == {'priced'}:
+        return 'priced'
+    if statuses == {'가격비교예정'}:
+        return 'pending'
+    if statuses == {'priced', '가격비교예정'}:
+        return 'mixed'
+    return 'no_visible'
+
+
 def compare_history(page, history):
     return compare_products(page.products, history)
 
 
 def compare_products(products, history):
     counts = Counter()
+    change_counts = Counter()
+    availability_counts = Counter()
+    examples = defaultdict(list)
     details = []
     by_variant = defaultdict(set)
     for product in products:
@@ -114,8 +163,28 @@ def compare_products(products, history):
             kind = 'different_shape'
         counts[kind] += 1
         if kind != 'same_shape':
-            details.append({'id': product.code, 'kind': kind})
+            detail = {'id': product.code, 'kind': kind}
+            if kind == 'different_shape':
+                changes = shape_changes(old_shape, new_shape)
+                transition = availability(old_shape) + '_to_' + availability(new_shape)
+                change_counts.update(changes)
+                availability_counts[transition] += 1
+                detail.update({'changes': changes, 'availability_transition': transition})
+                # Bounded examples per dimension; no raw prices, URLs, or history cells.
+                sample = {'id': product.code, 'old_shape': old_shape, 'new_shape': new_shape,
+                          'availability_transition': transition}
+                for change in changes:
+                    if len(examples[change]) < 3:
+                        examples[change].append(sample)
+                bucket = 'availability:' + transition
+                if len(examples[bucket]) < 3:
+                    examples[bucket].append(sample)
+            details.append(detail)
     return {'counts': dict(counts), 'cross_group_variant_collisions': collisions,
+            'shape_change_counts': dict(sorted(change_counts.items())),
+            'shape_availability_transitions': dict(sorted(availability_counts.items())),
+            'shape_examples': dict(sorted(examples.items())),
+            'shape_changes_nonexclusive': True,
             'details': details, 'automatic_merges': 0}
 
 
@@ -136,10 +205,17 @@ def compare_collection_history(preview, observations, history, *, detail_limit=2
     report['historical_ids'] = len(history)
     report['historical_latest_observed_ids'] = len(latest_ids)
     report['historical_latest_ids_not_collected'] = len(latest_ids - set(selected))
+    source_by_id = {}
+    for obs in observations:
+        for product in obs.page.products:
+            source_by_id.setdefault(product.code, obs.key.sort)
+    source_differences = Counter(source_by_id[d['id']] for d in report['details']
+                                 if d['kind'] == 'different_shape')
     report['details_total'] = len(report['details'])
     report['details'] = report['details'][:detail_limit]
     report['details_truncated'] = report['details_total'] > len(report['details'])
     report['comparison_scope'] = 'merged_collection_only'
+    report['shape_differences_by_source'] = dict(sorted(source_differences.items()))
     return report
 
 

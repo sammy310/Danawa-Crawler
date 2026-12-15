@@ -1,7 +1,7 @@
 import io
 import unittest
 
-from danawa_history_audit import compare_history, compare_collection_history, read_history, shape
+from danawa_history_audit import compare_history, compare_collection_history, read_history, shape, shape_changes
 from danawa_catalog_collection import CaptureProvider, CategorySpec, collect_category
 from test_catalog_collection import observation
 from danawa_rsc import CatalogSchemaError, parse_catalog
@@ -102,3 +102,42 @@ class HistoryAuditTests(unittest.TestCase):
         changed = observation('BEST', 1, range(52, 142), 180)
         with self.assertRaisesRegex(CatalogSchemaError, 'rows differ'):
             compare_collection_history(preview, [new, changed], {})
+
+
+    def test_change_dimensions_distinguish_reordering_and_price_only(self):
+        old = shape('_정품_100,000|벌크_80,000')
+        self.assertEqual(shape_changes(old, shape('_정품_120,000|벌크_90,000')), [])
+        self.assertEqual(shape_changes(old, shape('벌크_80,000|_정품_100,000')),
+                         ['option_order'])
+        self.assertEqual(shape_changes(old, shape('정품_100,000|_벌크_80,000')),
+                         ['rank_marker'])
+        self.assertIn('hidden_slots', shape_changes(old, shape('_정품_100,000||벌크_80,000')))
+
+    def test_pending_to_priced_and_label_change_reported(self):
+        page = parse_catalog(source([item(100, 'CPU', '정품')]))
+        report = compare_history(page, {100: ('CPU', '가격비교예정', '가격비교예정')})
+        self.assertEqual(report['counts']['different_shape'], 1)
+        self.assertEqual(report['shape_availability_transitions'], {'pending_to_priced': 1})
+        self.assertEqual(report['shape_change_counts']['option_labels'], 1)
+        self.assertNotIn('120,000', str(report['shape_examples']))
+        self.assertEqual(report['shape_examples']['availability:pending_to_priced'][0]['id'], 100)
+
+    def test_same_label_status_and_unit_changes(self):
+        self.assertEqual(shape_changes(shape('정품_가격비교예정'),
+                                       shape('정품_100,000')), ['option_status'])
+        self.assertEqual(shape_changes(shape('16GB_1,000원/1GB_16,000'),
+                                       shape('16GB_1,000원/1TB_16,000')), ['unit'])
+
+    def test_shape_example_limits_and_source_counts(self):
+        new = observation('NEW', 1, range(1, 91), 180)
+        best = observation('BEST', 1, range(51, 141), 180)
+        provider = CaptureProvider()
+        for obs in (new, best):
+            provider.add(obs)
+        preview = collect_category(CategorySpec('CPU', '112747', 1), provider)
+        history = {i: ('CPU', '가격비교예정', '가격비교예정') for i in range(1,141)}
+        result = compare_collection_history(preview, [new,best], history, detail_limit=1)
+        self.assertEqual(result['shape_differences_by_source'], {'BEST': 50, 'NEW': 90})
+        self.assertEqual(result['shape_availability_transitions'], {'pending_to_priced': 140})
+        self.assertEqual(len(result['shape_examples']['availability:pending_to_priced']), 3)
+        self.assertEqual(len(result['details']), 1)
