@@ -188,3 +188,15 @@ CPU_INITIAL.har의 원본 HTML 재검사 결과: 정렬 role=tab 및 aria-select
     python danawa_browser_probe.py --action new --confirm-permitted
 
 Timeout at ui_click은 UI 조작 자체가 반환되지 않았음을, Timeout at response_wait는 조작이 반환됐지만 일치 응답이 제한 시간 내 확인되지 않았음을 나타냅니다. 이벤트 카운터는 실제 요청 발생 여부와 규격 차이의 진단 근거이며 서버 장애나 hydration 상태를 단정하지 않습니다.
+
+
+### DC-14B-3B-5: 요청 식별 실패 상세 진단
+
+세 번째 사용자 실행에서는 UI 조작이 반환되었으나 동일 목록 URL로 발생한 POST 3개와 HTTP 200 응답 3개가 모두 unrecognized로 분류되었습니다. 기존 CPU 페이지 이동 HAR에서는 실제 상품 목록 요청 1개, 부가 정보 요청 1개, 배열 인수의 보조 요청 1개를 확인했습니다. 이번 실시간 응답의 역할은 아직 확인되지 않았습니다.
+
+요청 거부 사유와 고정된 검증 필드의 타입/제한된 값, 누락 필드, 활성 필터 이름 및 보조 상품코드 목록 존재 여부를 집계합니다. 최대 8종의 거부 프로필을 표시하며 원문, 임의 문자열, 헤더, 쿠키, 검색어, 상품코드 목록은 출력하지 않습니다. 기존 요청 검증 조건과 접근 거부 처리, 단일 UI 조작 제한 및 시간 초과 후 중단을 유지합니다. 아직 확인하지 못한 요청을 성공으로 처리하지 않습니다.
+
+    git pull --ff-only
+    python danawa_browser_probe.py --action new --confirm-permitted
+
+실패 로그의 rejected_request_profiles를 확인하면 페이지 값 타입, 카테고리 매핑, 필터, 옵션, 인수 형태 중 어떤 조건에서 거부되었는지 구분할 수 있습니다. 실제 원인 수정 여부는 후속 관측으로 판단합니다.

@@ -101,10 +101,13 @@ class BrowserProbeTests(unittest.TestCase):
             trace.response(r)
         trace.failed(matching.request)
         trace.request(response(url='https://example.org/list/?cate=112747').request)
-        self.assertEqual(trace.summary(), {'counts': {
+        self.assertEqual(trace.summary()['counts'], {
             'request_matched': 1, 'request_other_key': 1, 'request_unrecognized': 1,
             'response_matched': 1, 'response_other_key': 1, 'response_unrecognized': 1,
-            'failed_matched': 1}, 'http_statuses': {200: 3}})
+            'failed_matched': 1})
+        self.assertEqual(trace.summary()['http_statuses'], {200: 3})
+        self.assertEqual(trace.summary()['rejected_request_profiles'],
+                         [{'count': 1, 'reason': 'invalid_json'}])
         self.assertNotIn('private-unrecognized-payload', str(trace.summary()))
 
     def test_trace_records_refusal_and_ignores_non_post(self):

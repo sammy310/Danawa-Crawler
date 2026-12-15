@@ -15,6 +15,7 @@ from danawa_document_audit import inspect_document
 from danawa_browser_steps import apply_action, wait_for_catalog_dom, SORT_LABELS, SIZE_LABEL
 from danawa_rsc import CatalogSchemaError, parse_catalog, require
 from danawa_rsc_csv import preview_rows
+from danawa_request_diagnostics import rejection_profile
 
 URL = 'https://prod.danawa.com/list/?cate=112747'
 DENIAL = (401, 403, 429, 503)
@@ -64,6 +65,7 @@ class ActionTrace:
         self.key = key
         self.counts = Counter()
         self.statuses = Counter()
+        self.rejections = Counter()
 
     def classify(self, req):
         if not same_catalog(req.url) or req.method != 'POST':
@@ -79,6 +81,13 @@ class ActionTrace:
         kind = self.classify(req)
         if kind:
             self.counts['request_' + kind] += 1
+        if kind == 'unrecognized':
+            profile = rejection_profile({'method': req.method, 'url': req.url,
+                                         'postData': {'text': req.post_data}})
+            if profile is not None:
+                encoded = json.dumps(profile, sort_keys=True, ensure_ascii=True)
+                if encoded in self.rejections or len(self.rejections) < 8:
+                    self.rejections[encoded] += 1
 
     def response(self, response):
         kind = self.classify(response.request)
@@ -92,8 +101,13 @@ class ActionTrace:
             self.counts['failed_' + kind] += 1
 
     def summary(self):
-        return {'counts': dict(sorted(self.counts.items())),
-                'http_statuses': dict(sorted(self.statuses.items()))}
+        result = {'counts': dict(sorted(self.counts.items())),
+                  'http_statuses': dict(sorted(self.statuses.items()))}
+        if self.rejections:
+            result['rejected_request_profiles'] = [
+                {'count': count, **json.loads(profile)}
+                for profile, count in sorted(self.rejections.items())]
+        return result
 
 
 def decode_observation(response, key):
