@@ -83,3 +83,17 @@ class CatalogTests(unittest.TestCase):
             parse_catalog(body.replace('"success": true', '"success": false'))
         with self.assertRaises(CatalogSchemaError):
             parse_catalog(body + '2:{"other":true}\n')
+
+
+    def test_unresolved_variant_encoding_reports_variant_id(self):
+        parent = item(100, 'CPU', '정품')
+        parent['bundleProductList'] = [
+            item(100, '', '정품'),
+            item(101, '', '\ufffd')]
+        with self.assertRaisesRegex(CatalogSchemaError,
+                                    r'product=101, field=bundleName, codepoints=U\+FFFD'):
+            parse_catalog(source([parent]), repair_mojibake=True)
+
+    def test_unpaired_surrogate_rejected(self):
+        with self.assertRaisesRegex(CatalogSchemaError, 'U\\+D800'):
+            text('\ud800', True)

@@ -60,3 +60,31 @@ class BrowserProbeTests(unittest.TestCase):
         self.assertTrue(is_target_response(response(sort='BEST', page=2), key))
         self.assertFalse(is_target_response(response(sort='BEST', page=1), key))
         self.assertFalse(is_target_response(response(sort='NEW', page=2), key))
+
+
+    def test_live_response_repairs_reversible_korean(self):
+        r = response()
+        name = '인텔 제온'
+        label = '정품'
+        def garble(value):
+            return value.encode('utf-8').decode('latin-1')
+        p = item(123, garble(name), garble(label))
+        r.body = lambda: source([p]).encode('utf-8')
+        obs = decode_observation(r, expected_key('new'))
+        self.assertEqual(obs.page.products[0].name, name)
+        self.assertEqual(obs.page.products[0].own_label, label)
+
+    def test_unrecoverable_field_reports_location_without_raw_text(self):
+        r = response()
+        p = item(123, 'private-marker\ufffd')
+        r.body = lambda: source([p]).encode('utf-8')
+        with self.assertRaisesRegex(CatalogSchemaError,
+                                    r'product=123, field=name.full, codepoints=U\+FFFD') as error:
+            decode_observation(r, expected_key('new'))
+        self.assertNotIn('private-marker', str(error.exception))
+
+    def test_invalid_utf8_is_not_guessed_or_replaced(self):
+        r = response()
+        r.body = lambda: b'\xff'
+        with self.assertRaisesRegex(CatalogSchemaError, 'Invalid UTF-8 response bytes at offset 0'):
+            decode_observation(r, expected_key('new'))

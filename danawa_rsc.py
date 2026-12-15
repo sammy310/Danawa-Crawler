@@ -32,7 +32,7 @@ def boolean(value):
     return value
 
 
-def text(value, repair=False):
+def text(value, repair=False, *, field='text', product_code=None):
     require(isinstance(value, str), 'Expected string')
     if repair:
         # The supplied browser exports contain UTF-8 bytes misread using a
@@ -48,8 +48,15 @@ def text(value, repair=False):
                 value = candidate
         except UnicodeError:
             pass
-    require(not any(0x80 <= ord(ch) <= 0x9f or ch == '\ufffd' for ch in value),
-            'Unresolved character encoding')
+    # Do not silently delete control characters or replace undecodable data.
+    invalid = sorted({ord(ch) for ch in value if 0x80 <= ord(ch) <= 0x9f
+                      or ch == '\ufffd' or 0xd800 <= ord(ch) <= 0xdfff})
+    if invalid:
+        points = ','.join(f'U+{cp:04X}' for cp in invalid[:8])
+        code = product_code if type(product_code) is int else 'unknown'
+        raise CatalogSchemaError(
+            f'Unresolved character encoding: product={code}, field={field}, '
+            f'codepoints={points}')
     return value
 
 
@@ -116,14 +123,17 @@ def decode_action(source):
 
 
 def parse_price(node, repair):
+    code = node.get('productCode')
     price = obj(node.get('price'))
     unit = obj(node.get('priceUnit'))
     minimum = integer(price.get('min'))
     total = integer(price.get('total'))
     status = integer(node.get('productStatus'))
-    status_name = text(node.get('productStatusName'), repair)
+    status_name = text(node.get('productStatusName'), repair,
+                       field='productStatusName', product_code=code)
     unit_number = integer(unit.get('number'))
-    unit_label = text(unit.get('unitText'), repair)
+    unit_label = text(unit.get('unitText'), repair,
+                      field='priceUnit.unitText', product_code=code)
     require(not unit_number or bool(unit_label), 'Unit price lacks unit')
     return CatalogPrice(minimum, total, unit_number, unit_label, status, status_name)
 
@@ -131,7 +141,8 @@ def parse_price(node, repair):
 def parse_product(node, repair):
     node = obj(node)
     code = integer(node.get('productCode'), 1)
-    name = text(obj(node.get('name')).get('full'), repair)
+    name = text(obj(node.get('name')).get('full'), repair,
+                field='name.full', product_code=code)
     require(bool(name.strip()), 'Missing product name')
     children = node.get('bundleProductList')
     require(isinstance(children, list), 'Missing variant list')
@@ -140,7 +151,8 @@ def parse_product(node, repair):
         child = obj(child)
         variants.append(CatalogVariant(
             integer(child.get('productCode'), 1),
-            text(child.get('bundleName'), repair),
+            text(child.get('bundleName'), repair, field='bundleName',
+                 product_code=child.get('productCode')),
             parse_price(child, repair),
             boolean(child.get('isDefaultShow')),
             integer(child.get('popularRank')),
@@ -148,7 +160,8 @@ def parse_product(node, repair):
     ids = {v.code for v in variants}
     require(len(ids) == len(variants), 'Duplicate variant ID')
     require(not variants or code in ids, 'Representative variant not present')
-    return CatalogProduct(code, name, text(node.get('productBundleName'), repair),
+    return CatalogProduct(code, name, text(node.get('productBundleName'), repair,
+                                           field='productBundleName', product_code=code),
                           parse_price(node, repair), tuple(variants))
 
 

@@ -63,7 +63,16 @@ def decode_observation(response, key):
     require(mime == 'text/x-component', 'Unexpected catalog response format')
     body = response.body()
     require(isinstance(body, bytes) and len(body) <= MAX_BODY, 'Invalid catalog response size')
-    page = parse_catalog(body.decode('utf-8'), expected_page=key.page, expected_size=key.size)
+    try:
+        decoded = body.decode('utf-8', errors='strict')
+    except UnicodeDecodeError as exc:
+        raise CatalogSchemaError(
+            f'Invalid UTF-8 response bytes at offset {exc.start}') from exc
+    # The captured catalog already contained reversibly garbled Korean text
+    # inside otherwise valid UTF-8 JSON. Use the same conservative field-level
+    # repair as the offline HAR parser; reject any remaining invalid characters.
+    page = parse_catalog(decoded, repair_mojibake=True,
+                         expected_page=key.page, expected_size=key.size)
     require(page.total_count > 0 and bool(page.products), 'Empty catalog response')
     return PageObservation(key, page)
 
