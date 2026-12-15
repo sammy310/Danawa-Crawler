@@ -1,7 +1,7 @@
 import io
 import unittest
 
-from danawa_history_audit import compare_history, compare_collection_history, read_history, shape, shape_changes
+from danawa_history_audit import audit_identity_groups, compare_history, compare_collection_history, read_history, shape, shape_changes
 from danawa_catalog_collection import CaptureProvider, CategorySpec, collect_category
 from test_catalog_collection import observation
 from danawa_rsc import CatalogSchemaError, parse_catalog
@@ -141,3 +141,37 @@ class HistoryAuditTests(unittest.TestCase):
         self.assertEqual(result['shape_availability_transitions'], {'pending_to_priced': 140})
         self.assertEqual(len(result['shape_examples']['availability:pending_to_priced']), 3)
         self.assertEqual(len(result['details']), 1)
+
+
+    def test_identity_audit_reports_same_bundle_without_merging(self):
+        a = item(100, 'SSD', '1TB')
+        b = item(200, 'SSD', '2TB')
+        for p in (a, b):
+            p['bundleProductList'] = [item(100, '', '1TB', rank=1),
+                                      item(200, '', '2TB', rank=2)]
+        products = parse_catalog(source([a,b])).products
+        history = {100: ('SSD', '_1TB_120,000|_2TB_120,000', None),
+                   200: ('SSD', '_1TB_120,000|_2TB_120,000', None)}
+        result = audit_identity_groups(products, history)
+        self.assertEqual(result['shared_member_count'], 2)
+        self.assertEqual(result['connected_group_count'], 1)
+        group = result['groups'][0]
+        self.assertTrue(group['same_member_set'])
+        self.assertTrue(group['same_current_csv_value'])
+        self.assertEqual(group['identical_historical_name_and_latest_value_sets'], [[100,200]])
+        self.assertEqual(result['automatic_merges'], 0)
+
+    def test_identity_audit_reports_partial_overlap_and_missing_id(self):
+        a = item(100, 'A', '1TB')
+        b = item(200, 'B', '2TB')
+        a['bundleProductList'] = [item(100, '', '1TB'), item(300, '', '4TB', rank=1)]
+        b['bundleProductList'] = [item(200, '', '2TB'), item(300, '', '4TB', rank=2)]
+        products = parse_catalog(source([a,b])).products
+        history = {300: ('old', '0', '4TB_120,000')}
+        result = audit_identity_groups(products, history)
+        self.assertEqual(result['shared_member_count'], 1)
+        self.assertFalse(result['groups'][0]['same_member_set'])
+        self.assertEqual(result['groups'][0]['shared_child_field_differences'], {'300': ['rank']})
+        self.assertEqual(len(result['missing_representative_candidates']), 2)
+        self.assertEqual(result['groups'][0]['historical_latest_observed_ids'], [])
+        self.assertEqual(result['automatic_merges'], 0)

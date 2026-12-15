@@ -114,6 +114,78 @@ def availability(slots):
     return 'no_visible'
 
 
+def audit_identity_groups(products, history):
+    """Describe shared variant relationships without choosing canonical IDs.
+
+    Group membership and prices are observations, not evidence of durable
+    product equivalence. All representative rows remain independent.
+    """
+    products = {p.code: p for p in products}
+    members = {code: {code, *(v.code for v in p.variants)}
+               for code, p in products.items()}
+    parents = defaultdict(set)
+    for code, ids in members.items():
+        for member in ids:
+            parents[member].add(code)
+    shared = {code: owners for code, owners in parents.items() if len(owners) > 1}
+    remaining = {owner for owners in shared.values() for owner in owners}
+    groups = []
+    while remaining:
+        component = set()
+        pending = [min(remaining)]
+        while pending:
+            code = pending.pop()
+            if code in component:
+                continue
+            component.add(code)
+            for member in members[code]:
+                pending.extend(parents[member] - component)
+        remaining.difference_update(component)
+        ids = sorted(component)
+        all_members = set().union(*(members[code] for code in ids))
+        shared_ids = sorted(code for code in all_members if code in shared)
+        # Compare observations of each repeated child in its parent context.
+        differences = {}
+        for member in shared_ids:
+            variants = [v for code in ids for v in products[code].variants
+                        if v.code == member]
+            fields = [field for field in ('label', 'price', 'visible', 'rank')
+                      if len({getattr(v, field) for v in variants}) > 1]
+            if fields:
+                differences[str(member)] = fields
+        existing = sorted(all_members & history.keys())
+        observed = [code for code in existing if history[code][1] not in ('', '0')]
+        equal_latest = defaultdict(list)
+        for code in observed:
+            equal_latest[(history[code][0], history[code][1])].append(code)
+        groups.append({
+            'representatives': [{'id': code, 'name': products[code].name,
+                                 'member_ids': sorted(members[code]),
+                                 'in_history': code in history} for code in ids],
+            'same_member_set': all(members[code] == members[ids[0]] for code in ids),
+            'same_current_name': len({products[code].name for code in ids}) == 1,
+            'same_current_csv_value': len({preview_row(products[code])[2] for code in ids}) == 1,
+            'shared_ids': shared_ids,
+            'shared_child_field_differences': differences,
+            'historical_member_ids': existing,
+            'historical_latest_observed_ids': observed,
+            'identical_historical_name_and_latest_value_sets':
+                sorted(sorted(codes) for codes in equal_latest.values() if len(codes) > 1),
+        })
+    candidates = []
+    for code, p in sorted(products.items()):
+        if code in history:
+            continue
+        historical = sorted((members[code] - {code}) & history.keys())
+        if historical:
+            candidates.append({'id': code, 'name': p.name, 'historical_variant_ids': historical,
+                               'also_current_representatives': sorted(set(historical) & products.keys())})
+    return {'shared_member_count': len(shared), 'connected_group_count': len(groups),
+            'affected_representative_count': sum(len(g['representatives']) for g in groups),
+            'groups': groups, 'missing_representative_candidates': candidates,
+            'automatic_merges': 0}
+
+
 def compare_history(page, history):
     return compare_products(page.products, history)
 
@@ -200,6 +272,7 @@ def compare_collection_history(preview, observations, history, *, detail_limit=2
     require(tuple(preview_row(p) for p in products) == preview.rows,
             'History audit rows differ from merged collection')
     report = compare_products(products, history)
+    report['identity_audit'] = audit_identity_groups(products, history)
     latest_ids = {code for code, (_, latest, _) in history.items()
                   if latest not in ('', '0')}
     report['historical_ids'] = len(history)

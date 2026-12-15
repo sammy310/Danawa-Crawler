@@ -368,3 +368,15 @@ RAM 성공 및 감사 검토 후 별도 실행:
     python danawa_browser_collection.py --category SSD --best-pages 2 --audit-history --confirm-permitted
 
 접근 거부 또는 검증 실패 시 중단하며 다른 카테고리로 자동 진행하지 않습니다. 운영 워크플로는 변경하지 않았습니다.
+
+
+### DC-14B-4B: SSD 대표 ID 관계 감사
+
+RAM/SSD 제한 미리보기는 각각 10.557초/16.742초에 성공했습니다. RAM 249개 중 기존 ID 243개, 구조 비교 224개 중 일치 198개, SSD 251개 중 기존 ID 228개, 구조 비교 211개 중 일치 182개. SSD에서 기존 옵션 ID 후보가 있는 미등록 대표 10개와 공유 구성원 ID 23개가 보고되었습니다. 기존 SSD.csv에서 공유 ID 23개 중 15개가 이미 존재하며, 동일 상품명과 동일 최신 가격 문자열을 갖는 별도 대표 행 쌍이 여러 개 확인되었습니다. 과거부터 존재하는 그룹 중복 가능성이 있으나 새로운 그룹의 정확한 관계는 미확인입니다.
+
+이력 감사에 identity_audit를 추가합니다. 공유 구성원으로 연결된 대표 그룹, 전체 구성원 집합/현재 이름/CSV 값 일치, 공통 하위 옵션의 label/price/visible/rank 차이, 과거 구성원 ID 및 동일 과거 이름/최신 값 집합, 미등록 대표의 과거 옵션 ID 후보를 보고합니다. 관계는 증거이지 병합 지시가 아닙니다. 대표 행이나 기존 이력, 변환 방식은 변경하지 않습니다. 실제 관계 보고는 허용된 환경에서 기존 SSD 2페이지 미리보기를 실행하여 확인할 수 있습니다. RAM/SSD 페이지 상한은 그대로 유지합니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category SSD --best-pages 2 --audit-history --confirm-permitted
+
+사용자에게 필요한 보고 항목은 history_audit.identity_audit입니다. 신규 테스트 2개. 운영 및 외부 실행 환경은 아직 검증하지 않았습니다.
