@@ -232,3 +232,15 @@ page2 진단은 필요할 경우 목록 하단으로 한 번 스크롤하고 현
     python danawa_browser_probe.py --action page2 --confirm-permitted
 
 기존 접근 거부 중단, 요청 규격 검증, 단일 클릭, 가격 이력 미기록을 유지합니다.
+
+
+### DC-14B-3B-3: CPU 제한 연속 수집 미리보기
+
+사용자의 실제 로컬 진단에서 NEW 30개(3.250초), BEST 90개(4.138초), BEST 2페이지 30개(5.297초)가 성공했습니다. page2는 현재 페이지 표시 및 대표 상품 ID 순서까지 검증했습니다. 이 결과는 GitHub Actions의 온라인 접근이나 장시간 수집 허용을 입증하지 않습니다.
+
+새로운 danawa_browser_collection.py는 허용된 환경에서 CPU만 한 브라우저 세션으로 검증합니다. 초기 BEST 30개에서 90개로 변경(준비 관측), NEW 90개, BEST 1페이지 90개, BEST 2페이지 90개 순서입니다. 준비 관측은 결과에 합산하지 않으며 기존 collect_category의 NEW 우선 병합, 페이지 개수, BEST 중복 및 페이지 변동 검사와 연결됩니다. 최대 네 번의 UI 조작, 자동 재시도 없음, 실패한 공급자 재사용 금지, 가격 이력 미기록입니다. 전체 카테고리 및 운영 수집 기능은 추가하지 않았습니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --confirm-permitted
+
+성공 시 페이지별 결과와 raw_rows, unique_rows, new_best_overlap, elapsed_seconds만 보고합니다. 실제 연속 90개 페이지 조작, NEW에서 BEST 복귀, 운영 환경의 접근 가능 여부는 아직 검증되지 않았습니다.
