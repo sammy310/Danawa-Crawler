@@ -396,3 +396,15 @@ SSD의 실제 재검증(14.585초, 251개 고유 대표 ID)은 23개 공유 구�
 RAM 결과를 검토한 후 별도로:
 
     python danawa_browser_collection.py --category SSD --best-pages 5 --audit-history --confirm-permitted
+
+
+### DC-14B-5A: 나머지 카테고리 계약 인벤토리
+
+사용자의 RAM 기존 범위는 38.532초, BEST 8페이지(마지막 38개), 758행/674 고유 대표 ID/NEW·BEST 중복 84개로 성공했습니다. BEST 전체 668개와 NEW 전용 ID 6개가 함께 보존됩니다. SSD는 40.471초, BEST 5페이지, 540행/510 고유 대표 ID/중복 30개로 성공했습니다. 모든 조작의 DOM 검증은 exact였습니다. RAM 6개 연결 그룹/12 대표/18 공유 ID, SSD 11개 연결 그룹/22 대표/34 공유 ID가 확인됐습니다. 모든 연결 그룹의 관측 구성원 집합, 이름, CSV 값이 같았고 관측된 공유 하위 옵션 필드 차이는 없었습니다. 과거 이력을 합치거나 삭제할 근거로 사용하지 않습니다. CPU/RAM/SSD의 기존 수집 범위는 로컬 환경에서 검증되었지만 운영 권한 및 hosted runner 접근, 전체 가격 숫자 동등성은 별개입니다.
+
+나머지 14개 카테고리의 내부 코드를 URL 숫자로 추정하지 않습니다. 새 danawa_category_discovery.py는 기존 CrawlingCategory.csv의 17개 인벤토리와 저장된 HAR를 대조하고 기존 요청 필터/페이지 계약과 RSC 파싱/CSV 미리보기를 적용합니다. 검토된 기존 매핑과 신규 후보, 미관측을 분리하고 충돌 시 중단합니다. 후보를 기존 레지스트리에 자동 등록하지 않으며 요청 재생, 온라인 연결, 이력 수정은 없습니다. 한 번에 여러 HAR를 검사할 수 있습니다.
+
+    python danawa_category_discovery.py
+    python danawa_category_discovery.py VGA.har HDD.har --repair-mojibake
+
+기존 CPU/RAM/SSD HAR도 검사할 수 있습니다. 새 카테고리의 정상 UI 조작으로 저장한 sanitized HAR에서 NEW 또는 BEST 목록 응답을 확보한 뒤 후보를 검토합니다. 이 검사는 실제 UI/온라인 운영 또는 자동 수집 허가를 보장하지 않습니다. 새 오프라인 회귀 테스트 5개. 기존 브라우저 수집 허용 카테고리 및 페이지 상한은 변경하지 않습니다.

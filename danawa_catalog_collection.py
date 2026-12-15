@@ -87,7 +87,10 @@ def read_categories(path):
     return categories
 
 
-def request_key(request):
+def request_key(request, *, category_codes=None):
+    # Explicit mappings are for offline evidence validation only; existing
+    # callers continue to use the reviewed, fixed registry.
+    mappings = OBSERVED_CODES if category_codes is None else category_codes
     require(request.get('method') == 'POST', 'Unexpected capture method')
     code = category_id(request.get('url', ''))
     try:
@@ -101,7 +104,7 @@ def request_key(request):
     require(sort in ('NEW', 'BEST') and type(page) is int and page > 0
             and type(size) is int and size in (30, 90), 'Unsupported captured page key')
     require(args.get('viewMethod') == 'LIST', 'Unexpected captured view')
-    require(code in OBSERVED_CODES and args.get('categoryCode') == OBSERVED_CODES[code],
+    require(code in mappings and args.get('categoryCode') == mappings[code],
             'Category mapping not yet verified')
     # Do not mix filtered snapshots with the legacy unfiltered collection.
     filters = ('searchMaker', 'searchBrand', 'searchAttributeValue',
