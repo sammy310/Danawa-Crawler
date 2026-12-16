@@ -41,19 +41,7 @@ def merge_history(source, observed_rows, timestamp):
     header, old_rows = original[0], original[1:]
     now = parse_date(timestamp)
     require(now > parse_date(header[-1]), 'Observation timestamp is not newer')
-    observed = {}
-    for row in observed_rows:
-        require(len(row) == 3 and all(isinstance(x, str) for x in row),
-                'Invalid observation row')
-        code, name, price = row
-        require(re.fullmatch('[1-9][0-9]*', code) is not None and bool(name.strip())
-                and '\x00' not in name, 'Invalid observation identity')
-        parsed = shape(price)
-        require(parsed is not None and any(slot != ('hidden',) for slot in parsed),
-                'Invalid observation price structure')
-        require(code not in observed, 'Duplicate observation ID')
-        observed[code] = (name, price)
-    require(bool(observed), 'Empty observation')
+    observed = validated_observations(observed_rows)
     old = {row[0]: row for row in old_rows}
     result = [row + [observed[row[0]][1] if row[0] in observed else '0']
               for row in old_rows]
@@ -71,6 +59,23 @@ def merge_history(source, observed_rows, timestamp):
                     'result_rows': len(result), 'history_columns_added': 1}
 
 
+def validated_observations(observed_rows):
+    observed = {}
+    for row in observed_rows:
+        require(len(row) == 3 and all(isinstance(x, str) for x in row),
+                'Invalid observation row')
+        code, name, price = row
+        require(re.fullmatch('[1-9][0-9]*', code) is not None and bool(name.strip())
+                and '\x00' not in name, 'Invalid observation identity')
+        parsed = shape(price)
+        require(parsed is not None and any(slot != ('hidden',) for slot in parsed),
+                'Invalid observation price structure')
+        require(code not in observed, 'Duplicate observation ID')
+        observed[code] = (name, price)
+    require(bool(observed), 'Empty observation')
+    return observed
+
+
 def verify_history_append(source, result, observed, timestamp):
     before, after = parse_history(source), parse_history(result)
     require(after[0] == before[0] + [timestamp], 'History header changed')
@@ -85,3 +90,52 @@ def verify_history_append(source, result, observed, timestamp):
         name, price = observed[code]
         require(new[code] == [code, name, *(['0'] * (len(before[0]) - 2)), price],
                 'Incorrect new history row')
+
+
+def history_period(source, timestamp):
+    """Preflight the active CSV; do not silently split mixed-month files."""
+    original = parse_history(source)
+    dates = [parse_date(value) for value in original[0][2:]]
+    now = parse_date(timestamp)
+    require(now > dates[-1], 'Observation timestamp is not newer')
+    months = {date.strftime('%Y-%m') for date in dates}
+    require(len(months) == 1, 'Active history contains multiple months')
+    previous_month = months.pop()
+    current_month = now.strftime('%Y-%m')
+    return previous_month if previous_month != current_month else None
+
+
+def prepare_monthly_update(source, observed_rows, timestamp):
+    """Plan one category update; prior-month source must be archived verbatim."""
+    archive_month = history_period(source, timestamp)
+    observed = validated_observations(observed_rows)
+    if archive_month is None:
+        active, counts = merge_history(source, observed_rows, timestamp)
+        return active, archive_month, counts
+    old = parse_history(source)
+    output = StringIO(newline='')
+    rows = [[code, name, price] for code, (name, price) in observed.items()]
+    rows.sort(key=lambda row: row[1])
+    csv.writer(output).writerows([['Id', 'Name', timestamp], *rows])
+    active = output.getvalue()
+    verify_monthly_update(source, active, observed, timestamp, archive_month)
+    historical_ids = {row[0] for row in old[1:]}
+    return active, archive_month, {
+        'historical_rows': len(historical_ids), 'observed_rows': len(observed),
+        'existing_observed': len(historical_ids & observed.keys()),
+        'new_ids': len(observed.keys() - historical_ids),
+        'unobserved_old_ids': len(historical_ids - observed.keys()),
+        'result_rows': len(rows), 'history_columns_added': 1,
+    }
+
+
+def verify_monthly_update(source, active, observed, timestamp, archive_month):
+    require(history_period(source, timestamp) == archive_month,
+            'History month plan changed')
+    if archive_month is None:
+        verify_history_append(source, active, observed, timestamp)
+        return
+    rows = parse_history(active)
+    require(rows[0] == ['Id', 'Name', timestamp], 'New month header mismatch')
+    require({row[0]: tuple(row[1:]) for row in rows[1:]} == observed,
+            'New month observations changed')

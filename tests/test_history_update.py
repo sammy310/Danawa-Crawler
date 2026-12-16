@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock
 
 from danawa_catalog_collection import CollectionPreview, PageKey
-from danawa_history_update import merge_history
+from danawa_history_update import merge_history, prepare_monthly_update, history_period, parse_history
 from danawa_operational_preview import stage_category
 from danawa_rsc import CatalogSchemaError
 from danawa_browser_probe import ProbeStopped
@@ -57,6 +57,8 @@ class HistoryUpdateTests(unittest.TestCase):
             collect.assert_called_once_with(permitted=True, headless=True, category='CPU',
                                             best_pages=4, return_preview=True)
             self.assertTrue(result['staged_history_verified'])
+            self.assertEqual(result['archive_month'], '2026-11')
+            self.assertTrue(result['staged_archive_verified'])
             self.assertFalse(result['history_written'])
             self.assertEqual(path.read_bytes(), OLD.encode('utf-8'))
             self.assertEqual(list(Path(folder).iterdir()), [path])
@@ -71,3 +73,51 @@ class HistoryUpdateTests(unittest.TestCase):
         with self.assertRaises(CatalogSchemaError):
             stage_category('CPU', collect=collect)
         collect.assert_not_called()
+
+
+    def test_monthly_plan_preserves_prior_month_and_refuses_mixed_history(self):
+        active, archive, counts = prepare_monthly_update(OLD, ROWS, STAMP)
+        self.assertEqual(archive, '2026-11')
+        self.assertEqual(parse_history(active)[0], ['Id', 'Name', STAMP])
+        self.assertEqual({r[0]: r[1:] for r in parse_history(active)[1:]},
+                         {code: [name, price] for code, name, price in ROWS})
+        self.assertEqual(counts['result_rows'], 2)
+        active, archive, _ = prepare_monthly_update(OLD, ROWS, '2026-11-24 12:00:00')
+        self.assertIsNone(archive)
+        self.assertEqual(len(parse_history(active)[0]), 5)
+        mixed = OLD.replace('2026-11-22', '2026-10-22')
+        with self.assertRaises(CatalogSchemaError):
+            history_period(mixed, STAMP)
+
+    def test_archive_collision_stops_before_network(self):
+        collect = Mock()
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'CPU.csv').write_bytes(OLD.encode('utf-8'))
+            archive = root / 'Last_Data' / '2026-11' / 'CPU.csv'
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b'untouched')
+            with self.assertRaisesRegex(CatalogSchemaError, 'archive destination'):
+                stage_category('CPU', permitted=True, collect=collect,
+                               history_dir=root, timestamp=STAMP)
+            collect.assert_not_called()
+            self.assertEqual(archive.read_bytes(), b'untouched')
+
+    def test_all_configured_repository_histories_offline(self):
+        from datetime import timedelta
+        from danawa_catalog_collection import read_categories
+        from danawa_history_update import parse_date, DATE_FORMAT
+        for name in read_categories('CrawlingCategory.csv'):
+            with self.subTest(category=name):
+                path = Path('crawl_data') / f'{name}.csv'
+                original = path.read_bytes()
+                source = original.decode('utf-8-sig')
+                before = parse_history(source)
+                timestamp = (parse_date(before[0][-1]) + timedelta(seconds=1)).strftime(DATE_FORMAT)
+                first = before[1]
+                observations = ((first[0], 'Synthetic name', '12,000'),)
+                result, month, counts = prepare_monthly_update(source, observations, timestamp)
+                self.assertEqual(counts['observed_rows'], 1)
+                if month is None:
+                    self.assertEqual(counts['result_rows'], len(before)-1)
+                self.assertEqual(path.read_bytes(), original)
