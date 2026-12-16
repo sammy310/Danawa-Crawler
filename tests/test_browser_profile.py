@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock
-from danawa_browser_profile import BrowserProfile, select_metrics
+from danawa_browser_profile import BrowserProfile, select_metrics, live_document_counts, gc_checkpoint
 
 
 class BrowserProfileTests(unittest.TestCase):
@@ -23,3 +23,23 @@ class BrowserProfileTests(unittest.TestCase):
         self.assertEqual(profile.sample()['metrics'], {'Nodes': 42})
         self.assertEqual([call.args for call in session.send.call_args_list],
                          [('Performance.enable',), ('Performance.getMetrics',)])
+
+
+    def test_gc_is_explicit_and_does_not_send_network_or_dom_commands(self):
+        page = Mock()
+        session = page.context.new_cdp_session.return_value
+        profile = BrowserProfile(page)
+        self.assertGreaterEqual(profile.collect_garbage(), 0)
+        self.assertEqual([call.args for call in session.send.call_args_list],
+                         [('Performance.enable',), ('HeapProfiler.collectGarbage',)])
+
+    def test_live_document_counts_and_checkpoint_schedule(self):
+        page = Mock()
+        page.frames = [object(), object()]
+        page.evaluate.return_value = {'main_document_elements': 100, 'main_document_iframes': 1}
+        result = live_document_counts(page)
+        self.assertEqual(result['counts'], {'main_document_elements': 100,
+                                           'main_document_iframes': 1, 'playwright_frames': 2})
+        page.evaluate.assert_called_once()
+        self.assertEqual([n for n in range(1,13) if gc_checkpoint(n,3)], [3,6,9,12])
+        self.assertFalse(any(gc_checkpoint(n,0) for n in range(1,31)))

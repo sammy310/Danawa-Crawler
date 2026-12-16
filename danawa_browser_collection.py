@@ -109,8 +109,11 @@ def action_timings(phases, label, finished):
 
 def run_collection(*, permitted=False, headless=False, progress=None,
                    best_pages=SPEC.best_page_cap, audit_history=False, category='CPU',
-                   inspect_end=False, profile_browser=False):
+                   inspect_end=False, profile_browser=False, gc_interval=0):
     require(permitted is True, 'Confirm permitted browser collection before running')
+    require(type(gc_interval) is int and 0 <= gc_interval <= MAX_BEST_PAGES
+            and (gc_interval == 0 or profile_browser is True),
+            'GC interval requires browser profiling and a value from 0 to 30')
     plan = plan_for(best_pages, category=category)
     configured = read_categories('CrawlingCategory.csv')[category]
     require(configured.category_id == plan[0].category_id and best_pages <= configured.best_page_cap,
@@ -175,9 +178,10 @@ def run_collection(*, permitted=False, headless=False, progress=None,
             profiler = None
             initial_profile = None
             if profile_browser:
-                from danawa_browser_profile import BrowserProfile
+                from danawa_browser_profile import BrowserProfile, live_document_counts, gc_checkpoint
                 profiler = BrowserProfile(page)
                 initial_profile = profiler.sample()
+                initial_profile['live_document'] = live_document_counts(page)
                 check_stopped()
 
             def transition(action, key):
@@ -241,8 +245,32 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                                     'elapsed_seconds': round(monotonic() - started, 3),
                                     'events': trace.summary()})
                     if profiler is not None:
-                        actions[-1]['browser_profile'] = profiler.sample()
+                        profile = profiler.sample()
+                        profile['live_document'] = live_document_counts(page)
+                        actions[-1]['browser_profile'] = profile
                         check_stopped()
+                        if key.sort == 'BEST' and gc_checkpoint(key.page, gc_interval):
+                            phase(f'{label}:gc_checkpoint')
+                            gc_started = monotonic()
+                            gc_seconds = profiler.collect_garbage()
+                            check_stopped()
+                            after = profiler.sample()
+                            after['live_document'] = live_document_counts(page)
+                            check_stopped()
+                            # Keep the same full response/DOM contract after GC.
+                            post_gc_parity = wait_for_catalog_dom(
+                                page, key.sort, key.size, expected_ids, timeout=TIMEOUT,
+                                page_number=key.page if key.page > 1 else None,
+                                allow_extra_titles=True)
+                            check_stopped()
+                            require(same_catalog(page.url, spec.category_id),
+                                    'Unexpected navigation after GC checkpoint')
+                            actions[-1]['gc_checkpoint'] = {
+                                'gc_seconds': gc_seconds,
+                                'after': after,
+                                'dom_verification': post_gc_parity,
+                                'total_seconds': round(monotonic() - gc_started, 6),
+                            }
                     return obs
                 except PlaywrightTimeout as exc:
                     check_stopped()
@@ -291,6 +319,7 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                     'initial_readiness': readiness,
                     'browser_mode': 'headless' if headless else 'headed',
                     'initial_browser_profile': initial_profile,
+                    'gc_interval': gc_interval,
                     'pagination_end': end_controls,
                     'actions': actions, 'raw_rows': preview.raw_rows,
                     'unique_rows': len(preview.rows),
@@ -318,14 +347,19 @@ def main():
                      help='After successful collection, inspect pagination controls with one scroll; no click')
     cli.add_argument('--profile-browser', action='store_true',
                      help='Sample count-only Chromium performance metrics after verified actions')
+    cli.add_argument('--gc-interval', type=int, choices=range(0, MAX_BEST_PAGES + 1),
+                     default=0, metavar='N',
+                     help='Experimental GC every N verified BEST pages (requires --profile-browser; 0 disables)')
     args = cli.parse_args()
+    if args.gc_interval and not args.profile_browser:
+        cli.error('--gc-interval requires --profile-browser')
     if not args.confirm_permitted:
         cli.error('Confirm permitted browser collection; no browser was started')
     try:
         result = run_collection(permitted=True, headless=args.headless,
                                 best_pages=args.best_pages, audit_history=args.audit_history,
                                 category=args.category, inspect_end=args.inspect_pagination_end,
-                                profile_browser=args.profile_browser,
+                                profile_browser=args.profile_browser, gc_interval=args.gc_interval,
                                 progress=lambda name, seconds: print(
                                     f'Phase: {name} ({seconds:.3f}s)', file=sys.stderr, flush=True))
         print(json.dumps(result, ensure_ascii=False, indent=2))

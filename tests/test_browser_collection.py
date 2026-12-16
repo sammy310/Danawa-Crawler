@@ -389,3 +389,12 @@ class BrowserCollectionTests(unittest.TestCase):
                          (2790, 2700, 90))
         with self.assertRaises(CatalogSchemaError):
             plan_for(31, category='Laptop')
+
+
+    def test_gc_requires_explicit_profiling_and_valid_interval(self):
+        for kwargs in ({'gc_interval': 3}, {'gc_interval': -1, 'profile_browser': True},
+                       {'gc_interval': 31, 'profile_browser': True},
+                       {'gc_interval': True, 'profile_browser': True}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesRegex(CatalogSchemaError, 'GC interval'):
+                    run_collection(permitted=True, **kwargs)

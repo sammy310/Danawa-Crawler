@@ -532,3 +532,17 @@ Monitor BEST 21페이지 수집(288.208초)에서 10→11, 20→21 경계가 모
     python danawa_browser_collection.py --category Monitor --best-pages 21 --audit-history --profile-browser --confirm-permitted
 
 허용된 환경에서 기존 headed 21페이지 기준과 비교합니다. 기존 --headless 옵션도 별도 비교에 사용할 수 있지만 동작이나 속도 개선을 보장하지 않습니다. 운영 크롤러 및 가격 이력은 변경하지 않습니다.
+
+
+### DC-14B-7B-3B-1: Chromium 리소스 누적과 GC 실험
+
+Monitor 21페이지 계측 결과: 270.719초, 23/23 exact, 1980행/1956 고유 ID/24 중복, 기존 ID 1794개, 비교 가능 1707개 모두 가격 구조 일치. 기존 288.208초 대비 준비 43.283→0.341초, UI click 8.334→36.383초, body_read 221.904→221.686초입니다. 종료 진단 유무 및 실행 변동이 달라 총 6.07% 단축을 모두 최적화 효과로 단정하지 않습니다. 준비+클릭 합계 51.617→36.724초입니다. 본문 병목은 지속됩니다.
+
+CDP 초기→21페이지: Nodes 33714→1224186, JSEventListeners 3045→62012, Frames 11→77, Documents 14→56, JSHeapUsedSize 76414608→364331964 bytes. ScriptDuration 누적 247.425404초, TaskDuration 259.308604초입니다. 본문 지연과 리소스/스크립트 증가가 함께 관측됐으나 정확한 보존 주체나 인과관계는 미확정입니다. CDP Nodes는 연결된 현재 메인 DOM만을 의미하지 않습니다.
+
+--profile-browser에 메인 문서 연결 element 수, iframe/frame element 수와 Playwright frame 수를 추가합니다. 새 선택적 --gc-interval N(기본 0, 프로파일 필수)은 매 N번째 검증된 BEST 페이지에서 CDP HeapProfiler.collectGarbage를 한 번 요청하고 GC 전/후 지표 및 추가 소요 시간, 동일한 상품/정렬/페이지 DOM 검증을 기록합니다. 접근 거부 시 중단, GC 실패나 검증 실패 시 중단합니다. GC는 재시도/접근 제한 우회/요청 재생이 아니며 DOM 삭제나 스크립트 비활성화, 요청 차단을 하지 않습니다. 회수 가능한 객체와 유지되는 객체를 구분하는 실험으로 성능 개선은 아직 보장되지 않습니다. GC 및 계측 비용은 전체 실행 시간에 포함하고 별도로 기록합니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category Monitor --best-pages 12 --audit-history --profile-browser --gc-interval 3 --confirm-permitted
+
+허용된 환경에서만 실행합니다. 이전 21페이지 결과의 12페이지까지 구간(약 105.7초)과 비교하여 3/6/9/12페이지 GC 전후 및 다음 페이지 지연을 관측합니다. 데이터가 일치해야 하며 이번 실험이 효과 없으면 기본적으로 GC를 사용하지 않습니다. 기존 운영 수집기, 페이지 상한, 가격 이력은 변경하지 않습니다.
