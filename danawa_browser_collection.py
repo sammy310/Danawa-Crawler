@@ -1,6 +1,6 @@
 """Bounded configured-category browser collection preview, not a production crawler.
 
-One normal browser session, at most twenty-three UI actions. No replay, retries,
+One normal browser session, at most thirty-two UI actions. No replay, retries,
 identity changes, history writes or scheduled execution. Only run where
 ordinary browser automation and the proposed collection are permitted.
 """
@@ -27,19 +27,18 @@ from danawa_browser_readiness import (CatalogActivity, initial_catalog_ids, ui_s
 SPEC = CategorySpec('CPU', '112747', 2)
 WARMUP = PageKey('112747', 'NEW', 1, 30)
 MAX_BEST_PAGES = MAX_PREVIEW_PAGE
-# Speaker verified the first group boundary (10 -> 11).
-# Other long categories can preview the second group up to page 20.
-# Monitor alone may test the second boundary (20 -> 21).
+# Both group boundaries have passed real-browser verification.
+# Allow the original configured caps only, at most 30 BEST pages.
 PREVIEW_SCOPES = {
     'CPU': ('112747', 4), 'RAM': ('112752', 10),
     'SSD': ('112760', 5), 'VGA': ('112753', 10),
     'MBoard': ('112751', 10), 'HDD': ('112763', 3),
     'Power': ('112777', 10), 'Cooler': ('11236855', 20),
-    'Case': ('112775', 10), 'Monitor': ('112757', 21),
+    'Case': ('112775', 10), 'Monitor': ('112757', 25),
     'Speaker': ('11252452', 20), 'Headphone': ('11252453', 10),
-    'Earphone': ('11252571', 20), 'Headset': ('11252451', 5),
+    'Earphone': ('11252571', 30), 'Headset': ('11252451', 5),
     'Keyboard': ('112782', 10), 'Mouse': ('112787', 20),
-    'Laptop': ('112758', 20),
+    'Laptop': ('112758', 30),
 }
 
 
@@ -110,7 +109,7 @@ def action_timings(phases, label, finished):
 
 def run_collection(*, permitted=False, headless=False, progress=None,
                    best_pages=SPEC.best_page_cap, audit_history=False, category='CPU',
-                   inspect_end=False):
+                   inspect_end=False, profile_browser=False):
     require(permitted is True, 'Confirm permitted browser collection before running')
     plan = plan_for(best_pages, category=category)
     configured = read_categories('CrawlingCategory.csv')[category]
@@ -173,6 +172,13 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                                            check_stopped=check_stopped,
                                            timeout=TIMEOUT)
             phase('initial_ready')
+            profiler = None
+            initial_profile = None
+            if profile_browser:
+                from danawa_browser_profile import BrowserProfile
+                profiler = BrowserProfile(page)
+                initial_profile = profiler.sample()
+                check_stopped()
 
             def transition(action, key):
                 check_stopped()
@@ -181,8 +187,7 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                 phase(f'{label}:prepare')
                 group_control = None
                 if action == 'next_group':
-                    require(key.page in GROUP_BOUNDARIES and key in plan
-                            and (key.page == 11 or spec.name == 'Monitor'),
+                    require(key.page in GROUP_BOUNDARIES and key in plan,
                             'Unverified page group transition')
                     group_control = prepare_next_group(
                         page, check_stopped=check_stopped, timeout=TIMEOUT,
@@ -235,6 +240,9 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                                     'decode_profile': decode_profile,
                                     'elapsed_seconds': round(monotonic() - started, 3),
                                     'events': trace.summary()})
+                    if profiler is not None:
+                        actions[-1]['browser_profile'] = profiler.sample()
+                        check_stopped()
                     return obs
                 except PlaywrightTimeout as exc:
                     check_stopped()
@@ -281,6 +289,8 @@ def run_collection(*, permitted=False, headless=False, progress=None,
             return {'category': spec.name, 'best_page_cap': spec.best_page_cap,
                     'configured_best_page_cap': configured.best_page_cap,
                     'initial_readiness': readiness,
+                    'browser_mode': 'headless' if headless else 'headed',
+                    'initial_browser_profile': initial_profile,
                     'pagination_end': end_controls,
                     'actions': actions, 'raw_rows': preview.raw_rows,
                     'unique_rows': len(preview.rows),
@@ -301,11 +311,13 @@ def main():
     cli.add_argument('--category', choices=tuple(PREVIEW_SCOPES), default='CPU')
     cli.add_argument('--best-pages', type=int, choices=range(1, MAX_BEST_PAGES + 1),
                      default=SPEC.best_page_cap,
-                     help='BEST page cap (default: 2; Monitor up to 21, others configured cap or 20)')
+                     help='BEST page cap (default: 2; configured category cap, max 30)')
     cli.add_argument('--audit-history', action='store_true',
                      help='Read-only comparison against the selected category history CSV')
     cli.add_argument('--inspect-pagination-end', action='store_true',
                      help='After successful collection, inspect pagination controls with one scroll; no click')
+    cli.add_argument('--profile-browser', action='store_true',
+                     help='Sample count-only Chromium performance metrics after verified actions')
     args = cli.parse_args()
     if not args.confirm_permitted:
         cli.error('Confirm permitted browser collection; no browser was started')
@@ -313,6 +325,7 @@ def main():
         result = run_collection(permitted=True, headless=args.headless,
                                 best_pages=args.best_pages, audit_history=args.audit_history,
                                 category=args.category, inspect_end=args.inspect_pagination_end,
+                                profile_browser=args.profile_browser,
                                 progress=lambda name, seconds: print(
                                     f'Phase: {name} ({seconds:.3f}s)', file=sys.stderr, flush=True))
         print(json.dumps(result, ensure_ascii=False, indent=2))

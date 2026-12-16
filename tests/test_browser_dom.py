@@ -6,7 +6,7 @@ from danawa_browser_readiness import (CatalogActivity, MIN_SETTLE, ui_snapshot,
 
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
                                   catalog_bottom_snapshot, prepare_pagination, catalog_dom_report,
-                                  pagination_neighborhood, prepare_next_group)
+                                  pagination_neighborhood, prepare_next_group, numbered_pagination_state)
 
 HTML = '''<base href="https://prod.danawa.com/">
 <button role="tab" aria-selected="true">인기상품순</button>
@@ -550,6 +550,49 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     self.assertEqual(page.evaluate('window.clicks'), list(range(12,22)))
                     self.assertEqual(page.get_by_role('button', name='페이지 21').get_attribute(
                         'aria-current'), 'page')
+                    for n in range(22,31):
+                        prepare_pagination(page, check_stopped=lambda: None,
+                                           current_page=n-1, target_page=n, timeout=1000)
+                        apply_action(page, f'page{n}')
+                    self.assertEqual(page.evaluate('window.clicks'), list(range(12,31)))
+                    self.assertEqual(page.get_by_role('button', name='페이지 30').get_attribute(
+                        'aria-current'), 'page')
+                    with self.assertRaises(CatalogSchemaError):
+                        prepare_next_group(page, check_stopped=lambda: None,
+                                           current_page=30, target_page=31)
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
+
+    def test_numbered_state_rejects_ambiguity_disabled_and_wrong_current(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    page.set_content('''<nav>
+                      <button aria-label="페이지 1" aria-current="page">1</button>
+                      <button aria-label="페이지 2" id="next">2</button>
+                      </nav>''')
+                    self.assertTrue(numbered_pagination_state(page,1,2)['target_enabled'])
+                    self.assertTrue(numbered_pagination_state(page,1,2)['current_verified'])
+                    page.evaluate("document.querySelector('#next').disabled=true")
+                    self.assertFalse(numbered_pagination_state(page,1,2)['target_enabled'])
+                    page.evaluate("document.querySelector('#next').disabled=false")
+                    page.evaluate("document.querySelector('nav').append(document.querySelector('#next').cloneNode(true))")
+                    self.assertEqual(numbered_pagination_state(page,1,2)['target_matches'], 2)
+                    page.evaluate("document.querySelector('nav').lastElementChild.remove()")
+                    page.evaluate("document.querySelector('[aria-current]').removeAttribute('aria-current')")
+                    self.assertFalse(numbered_pagination_state(page,1,2)['current_verified'])
                 finally:
                     context.close()
             finally:

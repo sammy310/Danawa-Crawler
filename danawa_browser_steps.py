@@ -2,7 +2,7 @@
 
 SORT_LABELS = {'BEST': '인기상품순', 'NEW': '신상품순'}
 SIZE_LABEL = '페이지당 아이템 개수'
-MAX_PREVIEW_PAGE = 21
+MAX_PREVIEW_PAGE = 30
 NEXT_GROUP_PAGE = 11
 GROUP_BOUNDARIES = (11, 21)
 NEXT_GROUP_LABEL = '다음 페이지 그룹'
@@ -178,32 +178,60 @@ def catalog_bottom_snapshot(page, *, scroll=False):
     }''', arg=scroll)
 
 
+def numbered_pagination_state(page, current_page, target_page):
+    """Read numbered controls in one browser call, without clicking."""
+    return page.evaluate('''({current, target}) => {
+        const visible = el => el.getClientRects().length > 0 &&
+            getComputedStyle(el).visibility === 'visible' &&
+            !el.closest('[aria-hidden="true"],[inert]');
+        const buttons = [...document.querySelectorAll('button[aria-label]')]
+            .filter(el => !el.closest('.dnw-catalog-item') && visible(el));
+        const currentButtons = buttons.filter(el =>
+            el.getAttribute('aria-label') === '페이지 ' + current);
+        const targetButtons = buttons.filter(el =>
+            el.getAttribute('aria-label') === '페이지 ' + target);
+        const active = buttons.filter(el => el.getAttribute('aria-current') === 'page' &&
+            /^페이지 [0-9]+$/.test(el.getAttribute('aria-label') || ''));
+        const c = currentButtons.length === 1 ? currentButtons[0] : null;
+        const t = targetButtons.length === 1 ? targetButtons[0] : null;
+        return {current_matches: currentButtons.length,
+                target_matches: targetButtons.length, active_matches: active.length,
+                current_verified: !!c && active.length === 1 && active[0] === c,
+                target_enabled: !!t && !t.matches(':disabled') &&
+                    !t.closest('[aria-disabled="true"]'),
+                target_not_current: !!t && t.getAttribute('aria-current') !== 'page'};
+    }''', arg={'current': current_page, 'target': target_page})
+
+
 def prepare_pagination(page, *, check_stopped, timeout=20000, current_page=1, target_page=2):
     """Expose the observed pagination via one ordinary scroll, then wait."""
+    import json
     from time import monotonic
     from danawa_rsc import require
     require(type(current_page) is int and type(target_page) is int
             and 1 <= current_page < target_page <= MAX_PREVIEW_PAGE
             and target_page == current_page + 1 and target_page not in GROUP_BOUNDARIES,
             'Unsupported pagination transition')
-    current = page.get_by_role('button', name=f'페이지 {current_page}', exact=True)
-    target = page.get_by_role('button', name=f'페이지 {target_page}', exact=True)
     check_stopped()
-    if target.count() != 1 or not target.is_visible():
+    state = numbered_pagination_state(page, current_page, target_page)
+    if state['target_matches'] != 1:
         require(catalog_bottom_snapshot(page, scroll=True)['found'],
                 'Catalog list boundary not found')
+        check_stopped()
+        state = numbered_pagination_state(page, current_page, target_page)
     deadline = monotonic() + timeout / 1000
     while True:
         check_stopped()
-        if current.count() == 1 and target.count() == 1:
-            if (current.is_visible() and target.is_visible() and target.is_enabled()
-                    and current.get_attribute('aria-current') == 'page'
-                    and target.get_attribute('aria-current') != 'page'):
-                check_stopped()
-                return
+        if (state['current_matches'] == 1 and state['target_matches'] == 1
+                and state['current_verified'] and state['target_enabled']
+                and state['target_not_current']):
+            return
         require(monotonic() < deadline,
-                'Pagination controls not ready after one catalog scroll')
+                'Pagination controls not ready after one catalog scroll; numbered_state='
+                + json.dumps(state, sort_keys=True))
         page.wait_for_timeout(250)
+        check_stopped()
+        state = numbered_pagination_state(page, current_page, target_page)
 
 
 def prepare_next_group(page, *, check_stopped, timeout=20000,

@@ -237,7 +237,7 @@ class BrowserCollectionTests(unittest.TestCase):
         self.assertEqual(set(PREVIEW_SCOPES), set(configured))
         for name, spec in configured.items():
             with self.subTest(category=name):
-                cap = min(spec.best_page_cap, 21 if name == 'Monitor' else 20)
+                cap = spec.best_page_cap
                 self.assertEqual(PREVIEW_SCOPES[name], (spec.category_id, cap))
                 self.assertLessEqual(cap, spec.best_page_cap)
                 self.assertEqual(plan_for(cap, category=name)[-1],
@@ -313,7 +313,7 @@ class BrowserCollectionTests(unittest.TestCase):
         with self.assertRaises(CatalogSchemaError):
             plan_for(21, category='Speaker')
         with self.assertRaises(CatalogSchemaError):
-            plan_for(22, category='Monitor')
+            plan_for(26, category='Monitor')
 
     def test_failed_group_transition_is_not_retried(self):
         calls = []
@@ -370,3 +370,22 @@ class BrowserCollectionTests(unittest.TestCase):
                 self.assertEqual([k.page for a, k in calls if a == 'next_group'],
                                  [11] if expected_last == 20 else [])
                 self.assertEqual(preview.raw_rows, 90 + min(count, cap*90))
+
+
+    def test_full_thirty_page_laptop_plan_stops_at_configured_cap(self):
+        calls = []
+        def transition(action, key):
+            calls.append((action, key))
+            start = (key.page - 1) * key.size + 1
+            return replace(observation(key.sort, key.page,
+                                       range(start, start + key.size), 20322,
+                                       size=key.size), key=key)
+        provider = BrowserPageProvider(transition, category='Laptop', best_pages=30)
+        preview = collect_category(CategorySpec('Laptop', '112758', 30), provider)
+        self.assertEqual(len(calls), 32)
+        self.assertEqual([k.page for a, k in calls if a == 'next_group'], [11,21])
+        self.assertEqual(preview.requested_pages[-1], PageKey('112758', 'BEST', 30, 90))
+        self.assertEqual((preview.raw_rows, len(preview.rows), preview.new_best_overlap),
+                         (2790, 2700, 90))
+        with self.assertRaises(CatalogSchemaError):
+            plan_for(31, category='Laptop')

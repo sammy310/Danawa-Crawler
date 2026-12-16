@@ -518,3 +518,17 @@ Speaker 11페이지 검증은 37.292초에 완료되었습니다. 13개 조작 e
     python danawa_browser_collection.py --category Monitor --best-pages 21 --audit-history --inspect-pagination-end --confirm-permitted
 
 허용된 환경에서만 실행합니다. 기존 설정 25페이지인 Monitor의 20→21 경계가 주요 검증 대상입니다. 기존 Speaker 20페이지 범위도 명시적으로 검증할 수 있습니다. 운영 크롤러 및 가격 이력 변경 없음.
+
+
+### DC-14B-7A-6 / 7B-3A: 기존 최대 30페이지 및 브라우저 성능 계측
+
+Monitor BEST 21페이지 수집(288.208초)에서 10→11, 20→21 경계가 모두 성공했습니다. 23/23 UI 조작 exact, 1980행/1956 고유 대표 ID/24 중복, 기존 ID 1794, 최신 비교 가능 1707개 모두 구조 일치입니다. 공유 구성원 0, 자동 병합 0, 이력 변경 없음. 21~30 번호 버튼을 관측했습니다. 모든 기존 설정 상한(최대 30)을 명시적 미리보기에서 지원합니다. 최대 32회 조작, 자연 종료, 단일 세션, 접근 거부 중단 및 기존 응답/DOM 검증 유지. 22~30의 실제 연속 동작과 각 카테고리 전체 범위는 별도 검증 대상입니다.
+
+23회 조작 시간 280.586초 중 본문 획득 221.903760초, 페이지 준비 43.283초, RSC 파싱 0.224613초, DOM 검증 0.676초. BEST 20페이지 body_read 18.914672초, 브라우저 headers_to_complete_ms 7.525. 병목은 파서가 아닌 본문 획득 경로에 있으며 정확한 원인은 미확정입니다.
+
+번호 이동 준비에서 다수의 순차 Playwright 질의를 하나의 DOM 읽기로 통합합니다. 표시된 native button, 고유 현재 페이지, 대상의 활성 상태와 중복 여부를 검사하고 기존 strict role click 및 응답/DOM 검증을 유지합니다. 실제 성능 향상은 미검증입니다. 선택적 --profile-browser는 Chromium CDP Performance.getMetrics에서 허용 목록의 메모리/DOM/리스너/작업 시간 지표만 초기 및 각 검증 성공 후 기록합니다. 계측 자체의 시간은 sample_seconds에 따로 기록하며 action phase 합계에 포함하지 않습니다. 추가 네트워크 요청이나 리소스 차단, 본문 읽기 방식 변경은 없습니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category Monitor --best-pages 21 --audit-history --profile-browser --confirm-permitted
+
+허용된 환경에서 기존 headed 21페이지 기준과 비교합니다. 기존 --headless 옵션도 별도 비교에 사용할 수 있지만 동작이나 속도 개선을 보장하지 않습니다. 운영 크롤러 및 가격 이력은 변경하지 않습니다.
