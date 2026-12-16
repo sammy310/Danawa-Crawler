@@ -561,3 +561,10 @@ Monitor 12페이지 GC 실험은 105.422초, 14/14 exact, 1170행/1155 고유 �
     gh workflow run auto-crawler.yml --ref diagnostics/offline-contract-audit-20261213 -f browser_probe=true
 
 이 옵션은 PR 브랜치에만 있습니다. GitHub UI에서 Run workflow의 branch/input 선택이 지원되는 경우 같은 브랜치와 browser_probe를 선택합니다. 기본 브랜치 입력만 표시되는 경우 CLI/API를 사용하거나 수동 진단을 보류합니다. 실제 실행은 아직 하지 않았습니다. 진단이 HTTP 403 등으로 거부되면 중단하고 서비스 제공자의 허용된 API/접근 방식 또는 지원 문의를 우선합니다. 정상 응답이면 최소한 그 시점의 hosted runner에서 해당 현재 UI 계약이 동작함을 확인하며, 이를 근거로 기존 이력 갱신 경로와 연결할지 별도 검증합니다. 단일 성공만으로 전체 운영 복구 또는 자동 수집 허용을 확정하지 않습니다.
+
+
+### Operational recovery: staged history update
+
+The browser collector can now return validated rows to an internal caller without printing them. The offline history append preserves existing IDs, names and historical cells, applies the legacy zero sentinel to unobserved IDs, and validates the new CSV before publication. An explicit manual history_preview workflow runs the configured CPU scope, stages and verifies the updated CSV in temporary storage, and reports aggregate counts only. It does not upload artifacts, write crawl_data, push, or change issues. No scheduled behavior is switched. Browser and history diagnostics are mutually exclusive. Only run hosted automation after confirming the applicable access and collection permissions.
+
+The existing monthly archive transition and actual publication remain separate activation gates. Offline regression tests exercise existing/new IDs, missing observations, refusal, invalid input and unchanged source bytes. The hosted preview has not been run merely by opening or updating this PR.

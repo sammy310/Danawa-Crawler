@@ -109,7 +109,7 @@ def action_timings(phases, label, finished):
 
 def run_collection(*, permitted=False, headless=False, progress=None,
                    best_pages=SPEC.best_page_cap, audit_history=False, category='CPU',
-                   inspect_end=False, profile_browser=False, gc_interval=0):
+                   inspect_end=False, profile_browser=False, gc_interval=0, return_preview=False):
     require(permitted is True, 'Confirm permitted browser collection before running')
     require(type(gc_interval) is int and 0 <= gc_interval <= MAX_BEST_PAGES
             and (gc_interval == 0 or profile_browser is True),
@@ -314,7 +314,7 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                 end_controls['reported_total_pages'] = provider.observations[-1].page.total_pages
             check_stopped()
             phase('collection_complete')
-            return {'category': spec.name, 'best_page_cap': spec.best_page_cap,
+            report = {'category': spec.name, 'best_page_cap': spec.best_page_cap,
                     'configured_best_page_cap': configured.best_page_cap,
                     'initial_readiness': readiness,
                     'browser_mode': 'headless' if headless else 'headed',
@@ -329,6 +329,8 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                     'elapsed_seconds': round(monotonic() - started, 3),
                     'history_audit': audit,
                     'history_written': False, 'production_ready': False}
+            # Internal callers can consume verified rows without logging them.
+            return (report, preview) if return_preview else report
         finally:
             browser.close()
 
