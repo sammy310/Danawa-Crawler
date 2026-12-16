@@ -7,6 +7,10 @@ on:
         description: Run one read-only product-list diagnostic instead of crawling
         type: boolean
         default: false
+      browser_probe:
+        description: Confirm permitted hosted browser automation; one CPU NEW read-only diagnostic
+        type: boolean
+        default: false
   pull_request:
     branches: [master]
   schedule:
@@ -31,7 +35,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   probe:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_only }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_only && !inputs.browser_probe }}
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -45,8 +49,30 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python danawa_crawler.py --probe
 
+  hosted-browser-probe:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_probe }}
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: danawa-hosted-browser-diagnostic
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt -r requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: One permitted CPU NEW browser diagnostic
+        run: python danawa_browser_probe.py --action new --headless --confirm-permitted
+
   crawl:
-    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && !inputs.probe_only }}
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && !inputs.probe_only && !inputs.browser_probe }}
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 120

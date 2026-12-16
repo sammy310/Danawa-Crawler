@@ -546,3 +546,18 @@ CDP 초기→21페이지: Nodes 33714→1224186, JSEventListeners 3045→62012, 
     python danawa_browser_collection.py --category Monitor --best-pages 12 --audit-history --profile-browser --gc-interval 3 --confirm-permitted
 
 허용된 환경에서만 실행합니다. 이전 21페이지 결과의 12페이지까지 구간(약 105.7초)과 비교하여 3/6/9/12페이지 GC 전후 및 다음 페이지 지연을 관측합니다. 데이터가 일치해야 하며 이번 실험이 효과 없으면 기본적으로 GC를 사용하지 않습니다. 기존 운영 수집기, 페이지 상한, 가격 이력은 변경하지 않습니다.
+
+
+### DC-RECOVERY-01: 운영 장애 진단 우선순위 재설정
+
+2026-12-16 UTC 운영 실행 49785726676(master 4630c3149f9e020761a5ea092e9deb0f49a81c0a)의 tests job은 성공했지만 crawl은 CPU NEW 1의 기존 PHP AJAX 요청에서 HTTP 403(text/html, 418 bytes)으로 중단되었습니다. 16개 나머지 카테고리는 미실행이고 crawl_data 변경은 없습니다. Issue #35가 계속 열려 있습니다. 로컬 HAR와 브라우저 테스트는 현재 UI의 Next.js RSC Server Action 계약이 기존 정적 PHP AJAX 계약과 다름을 입증하지만, 403의 서버 내부 원인(폐기된 경로, 접근 정책, 호스팅 환경 등)까지 확정하지는 못합니다. 사고 공지와의 인과관계도 미확정입니다.
+
+Monitor 12페이지 GC 실험은 105.422초, 14/14 exact, 1170행/1155 고유 대표 ID였습니다. GC 이후 Nodes는 3/6/9/12페이지에서 각각 270342/431676/583262/739050으로 여전히 누적됩니다. GC를 운영 해결책으로 채택하지 않고 기본 비활성 상태를 유지합니다. 장시간 수집 성능 연구는 운영 장애 복구의 선행 조건에서 제외합니다.
+
+기존 Auto Crawler workflow_dispatch에 명시적 browser_probe 옵션을 추가합니다. 허용된 GitHub-hosted 환경에서만 사용자가 직접 선택합니다. 기존 로컬에서 검증한 CPU NEW 단일 브라우저 조작을 headless로 실행하여 초기 문서, 현재 RSC 응답, 상품 DOM/CSV 미리보기 검증을 수행합니다. 단일 조회 진단이고 추가 카테고리 수집, 재시도, 접근 제한 우회, 가격 이력 기록, 저장소 push 또는 issue 변경은 없습니다. contents: read 및 persist-credentials: false입니다. browser_probe를 선택하면 기존 probe와 crawl은 실행하지 않습니다. PR 및 schedule에서 새 job은 실행하지 않습니다. master 운영 스케줄은 현재 변경하지 않습니다.
+
+허용 여부를 확인한 후에만 PR 브랜치에서 수동 실행할 수 있습니다:
+
+    gh workflow run auto-crawler.yml --ref diagnostics/offline-contract-audit-20261213 -f browser_probe=true
+
+이 옵션은 PR 브랜치에만 있습니다. GitHub UI에서 Run workflow의 branch/input 선택이 지원되는 경우 같은 브랜치와 browser_probe를 선택합니다. 기본 브랜치 입력만 표시되는 경우 CLI/API를 사용하거나 수동 진단을 보류합니다. 실제 실행은 아직 하지 않았습니다. 진단이 HTTP 403 등으로 거부되면 중단하고 서비스 제공자의 허용된 API/접근 방식 또는 지원 문의를 우선합니다. 정상 응답이면 최소한 그 시점의 hosted runner에서 해당 현재 UI 계약이 동작함을 확인하며, 이를 근거로 기존 이력 갱신 경로와 연결할지 별도 검증합니다. 단일 성공만으로 전체 운영 복구 또는 자동 수집 허용을 확정하지 않습니다.
