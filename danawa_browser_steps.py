@@ -199,3 +199,20 @@ def prepare_pagination(page, *, check_stopped, timeout=20000, current_page=1, ta
         require(monotonic() < deadline,
                 'Pagination controls not ready after one catalog scroll')
         page.wait_for_timeout(250)
+
+
+def inspect_pagination_end(page, *, check_stopped):
+    """Observe the final catalog's visible pagination without selecting a page."""
+    check_stopped()
+    before = pagination_snapshot(page)
+    geometry = catalog_bottom_snapshot(page, scroll=True)
+    from danawa_rsc import require
+    require(geometry['found'], 'Catalog list boundary not found')
+    samples = []
+    for delay in (250, 750, 1500):
+        page.wait_for_timeout(delay)
+        check_stopped()
+        samples.append({'wait_ms': delay, **pagination_snapshot(page)})
+    check_stopped()
+    return {'before': before, 'scroll_geometry': geometry, 'after_samples': samples,
+            'pagination_clicks': 0}

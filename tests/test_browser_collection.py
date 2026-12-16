@@ -3,7 +3,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from danawa_browser_collection import (BrowserPageProvider, PLAN, SPEC, WARMUP, PREVIEW_SCOPES,
-                                       plan_for, run_collection)
+                                       plan_for, run_collection, action_timings)
 from danawa_catalog_collection import collect_category, PageKey, CategorySpec, read_categories
 from danawa_rsc import CatalogSchemaError
 from test_catalog_collection import observation
@@ -235,10 +235,9 @@ class BrowserCollectionTests(unittest.TestCase):
     def test_all_configured_categories_have_bounded_plans(self):
         configured = read_categories('CrawlingCategory.csv')
         self.assertEqual(set(PREVIEW_SCOPES), set(configured))
-        established = {'CPU': 4, 'RAM': 10, 'SSD': 5, 'VGA': 10}
         for name, spec in configured.items():
             with self.subTest(category=name):
-                cap = established.get(name, 2)
+                cap = min(spec.best_page_cap, 10)
                 self.assertEqual(PREVIEW_SCOPES[name], (spec.category_id, cap))
                 self.assertLessEqual(cap, spec.best_page_cap)
                 self.assertEqual(plan_for(cap, category=name)[-1],
@@ -257,3 +256,35 @@ class BrowserCollectionTests(unittest.TestCase):
                 self.assertEqual(len(preview.rows), 270)
                 self.assertEqual([a for a, _ in calls], ['new','size90','best','page2'])
                 self.assertTrue(all(k.category_id == spec.category_id for _, k in calls))
+
+
+    def test_action_timings_separate_wait_decode_and_dom(self):
+        label = 'page2:BEST:2:90'
+        phases = [(label + ':' + n, v) for n,v in zip(
+            ('prepare','ui_click','response_wait','decode','dom_parity'),
+            (10.0,12.0,12.25,12.5,13.0))]
+        self.assertEqual(action_timings(phases, label, 17.0),
+                         {'prepare': 2.0, 'ui_click': 0.25, 'response_wait': 0.25,
+                          'decode': 0.5, 'dom_parity': 4.0, 'total': 7.0})
+        with self.assertRaises(CatalogSchemaError):
+            action_timings(phases, label, 12.0)
+
+    def test_end_inspection_has_no_click_and_stops_on_denial(self):
+        from danawa_browser_steps import inspect_pagination_end
+        from unittest.mock import Mock
+        page = Mock()
+        stop = Mock()
+        with patch('danawa_browser_steps.pagination_snapshot', return_value={'controls': []}) as snap, \
+             patch('danawa_browser_steps.catalog_bottom_snapshot',
+                   return_value={'found': True}) as scroll:
+            result = inspect_pagination_end(page, check_stopped=stop)
+            self.assertEqual(result['pagination_clicks'], 0)
+            self.assertEqual(snap.call_count, 4)
+            scroll.assert_called_once_with(page, scroll=True)
+            self.assertEqual([c.args[0] for c in page.wait_for_timeout.call_args_list],
+                             [250,750,1500])
+            page.get_by_role.assert_not_called()
+            stop.side_effect = CatalogSchemaError('simulated denial')
+            with self.assertRaises(CatalogSchemaError):
+                inspect_pagination_end(page, check_stopped=stop)
+            self.assertEqual(snap.call_count, 4)

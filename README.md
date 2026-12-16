@@ -448,3 +448,19 @@ VGA 실제 제한 미리보기는 16.159초에 완료되었습니다. 네 차례
     python danawa_browser_collection.py --category Speaker --best-pages 2 --audit-history --confirm-permitted
 
 허용된 환경에서만 한 카테고리씩 실행하고 접근 거부 또는 검증 실패 시 중단합니다. 나머지 신규 카테고리도 동일한 명령으로 선택할 수 있습니다. 먼저 예외 두 종류의 실제 검증을 권장합니다. 운영 접근 허용 여부 및 hosted runner 접근은 아직 확인하지 않았습니다.
+
+
+### DC-14B-7A-1: 17개 카테고리 실환경 제한 검증 및 페이지 경계 진단
+
+사용자의 Headset/Speaker 및 나머지 11개 제한 범위 로그를 검토했습니다. 17개 모두 실제 공통 브라우저 엔진에서 제한 수집 이상을 완료했습니다. 최신 11개는 162.311초 합계, 44/44 조작 exact, 2970행/2789개 고유 대표 ID/181개 NEW-BEST 중복, 기존 ID 2265개, 최신 관측 비교 가능 2142개 중 구조 일치 1978개, 불일치 164개였습니다. 공유 ID 136개(43 연결 그룹, 86 대표), 기존 옵션 후보 61개를 관측했습니다. 자동 병합 또는 이력 갱신은 하지 않았습니다. Headphone ID 30257669에서 해외구매 옵션의 1개 단위 가격 추가가 관측됐습니다. 구조 차이의 실제 원인이나 가격 숫자의 동등성은 과거 이력 비교만으로 확정할 수 없습니다.
+
+기존 설정과 실제 검증 범위를 고려하여 명시적 BEST 상한을 카테고리별 설정값과 10 중 작은 값으로 확장합니다. 기존 CPU/RAM/VGA/SSD 상한과 기본 2페이지는 유지합니다. 10→11 페이지 컨트롤은 아직 관측되지 않았으므로 11~30페이지는 허용하지 않습니다.
+
+각 action에 phase_seconds(prepare, ui_click, response_wait, decode, dom_parity, total)를 기록합니다. 기존 phase 타임스탬프와 같은 구간의 벽시계 측정이며 decode는 응답 본문 획득을 포함하고 dom_parity는 렌더링/스케줄링 대기를 포함합니다. 추가 브라우저 호출 없이 기록하므로 CPU 시간이나 병목 원인을 직접 측정하는 것은 아닙니다.
+
+선택적 --inspect-pagination-end는 성공한 수집 후 기존 pagination_snapshot과 카탈로그 끝으로 한 번의 일반 스크롤, 250/750/1500ms 간격의 세 관측을 기록합니다. 페이지 번호 클릭, 요청 재생, 재시도는 하지 않습니다. 접근 거부 중단은 유지합니다. Speaker의 10페이지에서 실제 다음 블록 컨트롤 관측 및 성능 기준 확보에 사용합니다. 현재 10페이지 초과 UI 이동은 미검증입니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category Speaker --best-pages 10 --audit-history --inspect-pagination-end --confirm-permitted
+
+허용된 환경에서만 명시적으로 실행합니다. 운영 스케줄 및 가격 이력은 변경하지 않습니다.

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from danawa_browser_probe import (TIMEOUT, DENIAL, ActionTrace, guard_status,
                                   same_catalog, is_target_response, decode_observation)
 from danawa_browser_steps import (apply_action, prepare_pagination, wait_for_catalog_dom,
-                                  catalog_dom_report,
+                                  catalog_dom_report, inspect_pagination_end,
                                   SORT_LABELS, SIZE_LABEL, MAX_PREVIEW_PAGE)
 from danawa_catalog_collection import (CategorySpec, PageKey, collect_category,
                                        read_categories, OBSERVED_CODES)
@@ -26,18 +26,19 @@ from danawa_browser_readiness import (CatalogActivity, initial_catalog_ids, ui_s
 SPEC = CategorySpec('CPU', '112747', 2)
 WARMUP = PageKey('112747', 'NEW', 1, 30)
 MAX_BEST_PAGES = MAX_PREVIEW_PAGE
-# Existing locally verified scopes stay unchanged. New categories have
-# only initial HTML/NEW capture evidence and a two-page preview limit.
+# All configured categories passed a local two-page preview or more.
+# Bound every category to the existing configured cap and at most ten
+# BEST pages until the next pagination block is observed.
 PREVIEW_SCOPES = {
     'CPU': ('112747', 4), 'RAM': ('112752', 10),
     'SSD': ('112760', 5), 'VGA': ('112753', 10),
-    'MBoard': ('112751', 2), 'HDD': ('112763', 2),
-    'Power': ('112777', 2), 'Cooler': ('11236855', 2),
-    'Case': ('112775', 2), 'Monitor': ('112757', 2),
-    'Speaker': ('11252452', 2), 'Headphone': ('11252453', 2),
-    'Earphone': ('11252571', 2), 'Headset': ('11252451', 2),
-    'Keyboard': ('112782', 2), 'Mouse': ('112787', 2),
-    'Laptop': ('112758', 2),
+    'MBoard': ('112751', 10), 'HDD': ('112763', 3),
+    'Power': ('112777', 10), 'Cooler': ('11236855', 10),
+    'Case': ('112775', 10), 'Monitor': ('112757', 10),
+    'Speaker': ('11252452', 10), 'Headphone': ('11252453', 10),
+    'Earphone': ('11252571', 10), 'Headset': ('11252451', 5),
+    'Keyboard': ('112782', 10), 'Mouse': ('112787', 10),
+    'Laptop': ('112758', 10),
 }
 
 
@@ -89,8 +90,25 @@ class BrowserPageProvider:
             raise
 
 
+def action_timings(phases, label, finished):
+    """Wall-clock intervals; decode includes response body retrieval.
+
+    DOM parity includes waiting for rendering and browser scheduling, not
+    just the predicate's CPU time. These measurements add no browser calls.
+    """
+    names = ('prepare', 'ui_click', 'response_wait', 'decode', 'dom_parity')
+    stamps = dict(phases)
+    times = [stamps[f'{label}:{stage}'] for stage in names] + [finished]
+    require(all(a <= b for a, b in zip(times, times[1:])),
+            'Invalid phase timestamps')
+    return {**{stage: round(b - a, 3) for stage, a, b in
+               zip(names, times, times[1:])},
+            'total': round(times[-1] - times[0], 3)}
+
+
 def run_collection(*, permitted=False, headless=False, progress=None,
-                   best_pages=SPEC.best_page_cap, audit_history=False, category='CPU'):
+                   best_pages=SPEC.best_page_cap, audit_history=False, category='CPU',
+                   inspect_end=False):
     require(permitted is True, 'Confirm permitted browser collection before running')
     plan = plan_for(best_pages, category=category)
     configured = read_categories('CrawlingCategory.csv')[category]
@@ -107,10 +125,13 @@ def run_collection(*, permitted=False, headless=False, progress=None,
 
     started = monotonic()
     actions = []
+    phase_times = []
 
     def phase(name):
+        seconds = monotonic() - started
+        phase_times.append((name, seconds))
         if progress is not None:
-            progress(name, round(monotonic() - started, 3))
+            progress(name, round(seconds, 3))
 
     phase('browser_start')
     with sync_playwright() as pw:
@@ -189,12 +210,14 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                                                   allow_extra_titles=True)
                     check_stopped()
                     require(same_catalog(page.url, spec.category_id), 'Unexpected navigation after interaction')
+                    timings = action_timings(phase_times, label, monotonic() - started)
                     actions.append({'action': action, 'sort': key.sort, 'page': key.page,
                                     'size': key.size, 'products': len(obs.page.products),
                                     'total_count': obs.page.total_count,
                                     'total_pages': obs.page.total_pages,
                                     'included_in_preview': key in plan,
                                     'dom_verification': parity,
+                                    'phase_seconds': timings,
                                     'elapsed_seconds': round(monotonic() - started, 3),
                                     'events': trace.summary()})
                     return obs
@@ -229,10 +252,18 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                 audit['history_latest_date'] = history_date
                 audit['history_path'] = history_path.as_posix()
             check_stopped()
+            end_controls = None
+            if inspect_end:
+                phase('inspect_end_pagination')
+                end_controls = inspect_pagination_end(page, check_stopped=check_stopped)
+                end_controls['last_collected_page'] = preview.requested_pages[-1].page
+                end_controls['reported_total_pages'] = provider.observations[-1].page.total_pages
+            check_stopped()
             phase('collection_complete')
             return {'category': spec.name, 'best_page_cap': spec.best_page_cap,
                     'configured_best_page_cap': configured.best_page_cap,
                     'initial_readiness': readiness,
+                    'pagination_end': end_controls,
                     'actions': actions, 'raw_rows': preview.raw_rows,
                     'unique_rows': len(preview.rows),
                     'new_best_overlap': preview.new_best_overlap,
@@ -252,16 +283,18 @@ def main():
     cli.add_argument('--category', choices=tuple(PREVIEW_SCOPES), default='CPU')
     cli.add_argument('--best-pages', type=int, choices=range(1, MAX_BEST_PAGES + 1),
                      default=SPEC.best_page_cap,
-                     help='BEST page cap (default: 2; CPU max 4, RAM/VGA max 10, SSD max 5, other categories max 2)')
+                     help='BEST page cap (default: 2; configured cap or 10, whichever is lower)')
     cli.add_argument('--audit-history', action='store_true',
                      help='Read-only comparison against the selected category history CSV')
+    cli.add_argument('--inspect-pagination-end', action='store_true',
+                     help='After successful collection, inspect pagination controls with one scroll; no click')
     args = cli.parse_args()
     if not args.confirm_permitted:
         cli.error('Confirm permitted browser collection; no browser was started')
     try:
         result = run_collection(permitted=True, headless=args.headless,
                                 best_pages=args.best_pages, audit_history=args.audit_history,
-                                category=args.category,
+                                category=args.category, inspect_end=args.inspect_pagination_end,
                                 progress=lambda name, seconds: print(
                                     f'Phase: {name} ({seconds:.3f}s)', file=sys.stderr, flush=True))
         print(json.dumps(result, ensure_ascii=False, indent=2))
