@@ -5,7 +5,8 @@ from danawa_browser_readiness import (CatalogActivity, MIN_SETTLE, ui_snapshot,
                                       wait_initial_ready)
 
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
-                                  catalog_bottom_snapshot, prepare_pagination, catalog_dom_report)
+                                  catalog_bottom_snapshot, prepare_pagination, catalog_dom_report,
+                                  pagination_neighborhood)
 
 HTML = '''<base href="https://prod.danawa.com/">
 <button role="tab" aria-selected="true">인기상품순</button>
@@ -363,6 +364,44 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     report = wait_for_catalog_dom(page, 'BEST', 90, expected,
                                                   allow_extra_titles=True)
                     self.assertEqual(report['match_mode'], 'exact')
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
+
+    def test_pagination_neighborhood_includes_unlabeled_icon_without_raw_text(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    page.set_content('''<main><nav>
+                      <button disabled><svg width="16" height="16"></svg></button>
+                      <div><button aria-label="페이지 9">9</button>
+                      <button aria-label="페이지 10" aria-current="page">10</button></div>
+                      <button><svg width="16" height="16"></svg></button>
+                      <button aria-label="private-marker" title="private-title">private-text</button>
+                      </nav></main>''')
+                    report = pagination_neighborhood(page)
+                    self.assertTrue(report['found'])
+                    self.assertEqual(report['current_page_label'], '페이지 10')
+                    self.assertEqual(report['numbered_count'], 2)
+                    after = [c for c in report['controls'] if c['position'] == 'after_numbers']
+                    self.assertEqual(len(after), 2)
+                    self.assertTrue(after[0]['visible'])
+                    self.assertEqual(after[0]['svg_count'], 1)
+                    self.assertFalse(after[0]['has_label'])
+                    self.assertNotIn('private', str(report))
+                    page.evaluate("document.querySelector('[aria-current]').removeAttribute('aria-current')")
+                    self.assertFalse(pagination_neighborhood(page)['found'])
                 finally:
                     context.close()
             finally:

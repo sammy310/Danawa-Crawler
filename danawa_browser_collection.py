@@ -198,8 +198,10 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                         stage = 'response_wait'
                         phase(f'{label}:{stage}')
                     check_stopped()
-                    phase(f'{label}:decode')
-                    obs = decode_observation(info.value, key)
+                    stage = 'decode'
+                    phase(f'{label}:{stage}')
+                    decode_profile = {}
+                    obs = decode_observation(info.value, key, profile=decode_profile)
                     check_stopped()
                     stage = 'dom_parity'
                     phase(f'{label}:{stage}')
@@ -218,6 +220,7 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                                     'included_in_preview': key in plan,
                                     'dom_verification': parity,
                                     'phase_seconds': timings,
+                                    'decode_profile': decode_profile,
                                     'elapsed_seconds': round(monotonic() - started, 3),
                                     'events': trace.summary()})
                     return obs

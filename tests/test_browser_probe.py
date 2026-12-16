@@ -165,3 +165,24 @@ class BrowserProbeTests(unittest.TestCase):
                 args[0]['bSearchOptionMultiCategoryYN'] = 'N' if flag == 'Y' else 'Y'
                 r.request.post_data = json.dumps(args)
                 self.assertFalse(is_target_response(r, key))
+
+
+    def test_decode_subphases_read_body_once_and_keep_validation(self):
+        r = response()
+        from unittest.mock import Mock
+        body = r.body()
+        r.body = Mock(return_value=body)
+        metrics = {}
+        with patch('danawa_browser_probe.monotonic', side_effect=[1, 2, 5, 6, 8]):
+            obs = decode_observation(r, expected_key('new'), profile=metrics)
+        r.body.assert_called_once_with()
+        self.assertEqual(obs.page.products[0].code, 1)
+        self.assertEqual(metrics, {'response_validation': 1, 'body_read': 3,
+                                   'utf8': 1, 'rsc_parse': 2, 'total': 7,
+                                   'body_bytes': len(body), 'products': 1, 'variants': 0})
+        r.status = 403
+        refused_metrics = {}
+        with self.assertRaises(ProbeStopped):
+            decode_observation(r, expected_key('new'), profile=refused_metrics)
+        self.assertEqual(refused_metrics, {})
+        r.body.assert_called_once_with()

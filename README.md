@@ -464,3 +464,17 @@ VGA 실제 제한 미리보기는 16.159초에 완료되었습니다. 네 차례
     python danawa_browser_collection.py --category Speaker --best-pages 10 --audit-history --inspect-pagination-end --confirm-permitted
 
 허용된 환경에서만 명시적으로 실행합니다. 운영 스케줄 및 가격 이력은 변경하지 않습니다.
+
+
+### DC-14B-7A-2 / 7B-1: 페이지 경계 및 decode 세부 진단
+
+Speaker BEST 10페이지 진단은 32.858초에 성공했습니다. 12개 UI 조작 모두 exact, 990행/944개 고유 대표 ID/46개 NEW-BEST 중복, 기존 ID 925개, 비교 가능 922개 중 구조 일치 903개입니다. 이력 변경은 없습니다. 조작 시간 합계 26.251초 중 decode는 16.763초(약 63.9%), DOM parity는 0.242초였습니다. BEST 1→10페이지 decode 0.574→2.626초입니다. 기존 decode 구간은 본문 획득과 파싱을 모두 포함하므로 아직 정확한 병목을 확정할 수 없습니다.
+
+decode_profile을 추가하여 응답 검증, response.body() 반환까지의 벽시계 시간, UTF-8 변환, RSC 파싱/필드 검사, 본문 바이트 수, 상품/옵션 수를 분리합니다. 기존 응답은 한 번만 읽으며 검증 조건과 페이지 상한은 유지합니다. 본문 읽기 시간은 서버 전송 완료 대기 및 브라우저/Playwright 전달·스케줄링을 포함할 수 있으므로 순수 네트워크 시간으로 해석하지 않습니다. 원문·헤더·ID 목록은 기록하지 않습니다.
+
+10페이지 종료 시 기존 snapshot에서는 1~10 번호 버튼만 확인했습니다. 다음 그룹 버튼이 아이콘만 존재하거나 라벨이 누락되어 기존 진단에서 빠졌을 가능성이 있습니다. 번호 버튼들의 공통 조상과 제한된 인접 wrapper(최대 두 단계, 최대 40개 컨트롤)를 읽어 아이콘·라벨·표시 여부·상대 위치를 보고하는 pagination_end.neighborhood를 추가합니다. 실제 다음 버튼을 추측하거나 클릭하지 않으며 11페이지 이상은 계속 미허용입니다. 회귀 테스트는 단일 본문 읽기, 거부 시 읽지 않기, 익명 아이콘 탐지와 임의 텍스트 비노출을 검사합니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category Speaker --best-pages 10 --audit-history --inspect-pagination-end --confirm-permitted
+
+허용된 환경에서만 실행합니다. 새 로그의 decode_profile, pagination_end.neighborhood가 주요 관측 항목입니다. 실제 다음 그룹 컨트롤을 확인하지 못하면 일반 브라우저에서 페이지 이동 영역만 직접 확인해야 합니다. 운영 크롤러·이력·수집 상한은 변경하지 않습니다.

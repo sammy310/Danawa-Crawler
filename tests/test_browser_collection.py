@@ -276,8 +276,12 @@ class BrowserCollectionTests(unittest.TestCase):
         stop = Mock()
         with patch('danawa_browser_steps.pagination_snapshot', return_value={'controls': []}) as snap, \
              patch('danawa_browser_steps.catalog_bottom_snapshot',
-                   return_value={'found': True}) as scroll:
+                   return_value={'found': True}) as scroll, \
+             patch('danawa_browser_steps.pagination_neighborhood',
+                   return_value={'found': True, 'controls': []}) as near:
             result = inspect_pagination_end(page, check_stopped=stop)
+            near.assert_called_once_with(page)
+            self.assertTrue(result['neighborhood']['found'])
             self.assertEqual(result['pagination_clicks'], 0)
             self.assertEqual(snap.call_count, 4)
             scroll.assert_called_once_with(page, scroll=True)

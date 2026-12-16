@@ -111,24 +111,38 @@ class ActionTrace:
         return result
 
 
-def decode_observation(response, key):
+def decode_observation(response, key, *, profile=None):
+    """Decode once; optionally record count-only wall-clock subphase metrics."""
+    started = monotonic()
     guard_status(response.status)
     require(is_target_response(response, key), 'Unmatched catalog response')
     mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
     require(mime == 'text/x-component', 'Unexpected catalog response format')
+    validated = monotonic()
     body = response.body()
     require(isinstance(body, bytes) and len(body) <= MAX_BODY, 'Invalid catalog response size')
+    body_ready = monotonic()
     try:
         decoded = body.decode('utf-8', errors='strict')
     except UnicodeDecodeError as exc:
         raise CatalogSchemaError(
             f'Invalid UTF-8 response bytes at offset {exc.start}') from exc
+    text_ready = monotonic()
     # The captured catalog already contained reversibly garbled Korean text
     # inside otherwise valid UTF-8 JSON. Use the same conservative field-level
     # repair as the offline HAR parser; reject any remaining invalid characters.
     page = parse_catalog(decoded, repair_mojibake=True,
                          expected_page=key.page, expected_size=key.size)
     require(page.total_count > 0 and bool(page.products), 'Empty catalog response')
+    finished = monotonic()
+    if profile is not None:
+        profile.update(response_validation=round(validated - started, 6),
+                       body_read=round(body_ready - validated, 6),
+                       utf8=round(text_ready - body_ready, 6),
+                       rsc_parse=round(finished - text_ready, 6),
+                       total=round(finished - started, 6),
+                       body_bytes=len(body), products=len(page.products),
+                       variants=sum(len(p.variants) for p in page.products))
     return PageObservation(key, page)
 
 

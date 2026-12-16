@@ -201,6 +201,65 @@ def prepare_pagination(page, *, check_stopped, timeout=20000, current_page=1, ta
         page.wait_for_timeout(250)
 
 
+def pagination_neighborhood(page):
+    """Inspect nearby numbered and icon-only controls; never click or emit raw markup."""
+    return page.evaluate('''() => {
+        const selector = 'button,a,[role="button"],[role="link"]';
+        const visible = el => el.getClientRects().length > 0 &&
+            getComputedStyle(el).visibility === 'visible';
+        const numbered = [...document.querySelectorAll('button[aria-label]')]
+            .filter(el => visible(el) && !el.closest('.dnw-catalog-item') &&
+                /^페이지 [1-9][0-9]{0,3}$/.test(el.getAttribute('aria-label') || ''));
+        const active = numbered.filter(el => el.getAttribute('aria-current') === 'page');
+        const missing = reason => ({found: false, reason, controls: []});
+        if (numbered.length < 2 || active.length !== 1)
+            return missing('numbered_controls_not_unique');
+        let scope = numbered[0].parentElement;
+        while (scope && !numbered.every(el => scope.contains(el)))
+            scope = scope.parentElement;
+        const usable = el => el && !['HTML','BODY'].includes(el.tagName);
+        const controls = el => [...el.querySelectorAll(selector)]
+            .filter(node => !node.closest('.dnw-catalog-item'));
+        if (!usable(scope) || controls(scope).length > 40)
+            return missing('numbered_scope_not_bounded');
+        // Include up to two nearby wrapper levels only if the total remains
+        // bounded. This can expose icon-only siblings omitted by snapshot().
+        let expanded = 0;
+        for (let i=0; i<2; i++) {
+            const parent = scope.parentElement;
+            if (!usable(parent) || controls(parent).length > 40) break;
+            scope = parent;
+            expanded++;
+        }
+        const nodes = controls(scope);
+        const numberIndices = numbered.map(el => nodes.indexOf(el));
+        const first = Math.min(...numberIndices), last = Math.max(...numberIndices);
+        const safeLabel = value => {
+            const s = (value || '').trim().replace(/\\s+/g, ' ');
+            return /^(?:페이지 [1-9][0-9]{0,3}|[1-9][0-9]{0,3}|(?:다음|이전|첫|처음|마지막)(?:\\s*(?:[1-9][0-9]*\\s*)?(?:페이지|그룹|목록)){0,3}|next(?:\\s+(?:[1-9][0-9]*\\s+)?(?:page|pages|group|block)){0,2}|previous(?:\\s+(?:page|group|block))?|prev|first|last|[<>«»‹›←→]{1,3})$/i.test(s)
+                ? s : null;
+        };
+        return {found: true, expanded_levels: expanded,
+            scope_tag: scope.tagName.toLowerCase(),
+            numbered_count: numbered.length,
+            current_page_label: safeLabel(active[0].getAttribute('aria-label')),
+            controls: nodes.map((el, index) => ({
+                index, position: index < first ? 'before_numbers' :
+                    index > last ? 'after_numbers' : 'within_numbers',
+                tag: el.tagName.toLowerCase(), visible: visible(el),
+                disabled: el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true',
+                label: safeLabel(el.getAttribute('aria-label')),
+                title: safeLabel(el.getAttribute('title')),
+                text: safeLabel(el.textContent),
+                current_page: el.getAttribute('aria-current') === 'page',
+                has_label: !!el.getAttribute('aria-label'),
+                has_title: !!el.getAttribute('title'),
+                has_text: !!el.textContent.trim(),
+                svg_count: el.querySelectorAll('svg').length
+            }))};
+    }''')
+
+
 def inspect_pagination_end(page, *, check_stopped):
     """Observe the final catalog's visible pagination without selecting a page."""
     check_stopped()
@@ -214,5 +273,7 @@ def inspect_pagination_end(page, *, check_stopped):
         check_stopped()
         samples.append({'wait_ms': delay, **pagination_snapshot(page)})
     check_stopped()
+    neighborhood = pagination_neighborhood(page)
+    check_stopped()
     return {'before': before, 'scroll_geometry': geometry, 'after_samples': samples,
-            'pagination_clicks': 0}
+            'neighborhood': neighborhood, 'pagination_clicks': 0}
