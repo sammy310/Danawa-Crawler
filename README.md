@@ -571,3 +571,6 @@ The existing monthly archive transition and actual publication remain separate a
 
 
 Monthly rollover is now included in the offline staging plan: when the active history belongs to an earlier month, its original bytes are staged as the previous month's archive and the new active file begins with the current observation. Existing archive destinations or mixed-month inputs stop before any browser request. Same-month updates retain the established append semantics. The repository's configured active histories are also tested offline with synthetic observations, without logging product values or modifying tracked files. Actual publication and scheduled activation remain pending hosted validation.
+
+
+The full-history preview runs every configured category serially, preflights all active histories and archive destinations before collection, and stops on the first failure. The verified batch is held only in temporary storage and discarded. No production data or scheduled behavior is changed. This mode is manual and requires confirmed permission for the full collection scope. The smaller CPU preview remains the first hosted acceptance gate.

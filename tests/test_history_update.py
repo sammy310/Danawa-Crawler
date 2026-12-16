@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from danawa_catalog_collection import CollectionPreview, PageKey
 from danawa_history_update import merge_history, prepare_monthly_update, history_period, parse_history
-from danawa_operational_preview import stage_category
+from danawa_operational_preview import stage_category, stage_batch
 from danawa_rsc import CatalogSchemaError
 from danawa_browser_probe import ProbeStopped
 
@@ -121,3 +121,47 @@ class HistoryUpdateTests(unittest.TestCase):
                 if month is None:
                     self.assertEqual(counts['result_rows'], len(before)-1)
                 self.assertEqual(path.read_bytes(), original)
+
+
+    def test_batch_preflight_all_sources_and_no_partial_publication(self):
+        from danawa_catalog_collection import read_categories
+        specs = read_categories('CrawlingCategory.csv')
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            original = OLD.encode('utf-8')
+            for name in specs:
+                (root / f'{name}.csv').write_bytes(original)
+            def successful(**kwargs):
+                spec = specs[kwargs['category']]
+                keys = (PageKey(spec.category_id, 'NEW', 1, 90),
+                        PageKey(spec.category_id, 'BEST', 1, 90))
+                return ({'category': spec.name, 'best_page_cap': spec.best_page_cap,
+                         'history_written': False, 'unique_rows': len(ROWS),
+                         'elapsed_seconds': 1.0}, CollectionPreview(ROWS, keys, 2, 0))
+            collect = Mock(side_effect=successful)
+            report = stage_batch(permitted=True, collect=collect,
+                                 history_dir=root, timestamp=STAMP)
+            self.assertEqual(report['categories_completed'], len(specs))
+            self.assertEqual(report['staged_files'], len(specs)*2)
+            self.assertEqual([c.kwargs['category'] for c in collect.call_args_list], list(specs))
+            self.assertEqual({p.name for p in root.iterdir()}, {f'{n}.csv' for n in specs})
+            self.assertTrue(all(p.read_bytes() == original for p in root.iterdir()))
+
+            collect.reset_mock()
+            calls = []
+            def fail_second(**kwargs):
+                calls.append(kwargs['category'])
+                if len(calls) == 2:
+                    raise ProbeStopped('HTTP 403: access refused')
+                return successful(**kwargs)
+            collect.side_effect = fail_second
+            with self.assertRaises(ProbeStopped):
+                stage_batch(permitted=True, collect=collect, history_dir=root, timestamp=STAMP)
+            self.assertEqual(calls, list(specs)[:2])
+            self.assertTrue(all(p.read_bytes() == original for p in root.iterdir()))
+
+            collect.reset_mock()
+            (root / f'{list(specs)[-1]}.csv').write_bytes(b'invalid')
+            with self.assertRaises(CatalogSchemaError):
+                stage_batch(permitted=True, collect=collect, history_dir=root, timestamp=STAMP)
+            collect.assert_not_called()
