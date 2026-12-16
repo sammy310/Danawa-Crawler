@@ -237,7 +237,7 @@ class BrowserCollectionTests(unittest.TestCase):
         self.assertEqual(set(PREVIEW_SCOPES), set(configured))
         for name, spec in configured.items():
             with self.subTest(category=name):
-                cap = min(spec.best_page_cap, 11 if name == 'Speaker' else 10)
+                cap = min(spec.best_page_cap, 21 if name == 'Monitor' else 20)
                 self.assertEqual(PREVIEW_SCOPES[name], (spec.category_id, cap))
                 self.assertLessEqual(cap, spec.best_page_cap)
                 self.assertEqual(plan_for(cap, category=name)[-1],
@@ -311,9 +311,9 @@ class BrowserCollectionTests(unittest.TestCase):
         self.assertEqual((preview.raw_rows, len(preview.rows), preview.new_best_overlap),
                          (1080, 990, 90))
         with self.assertRaises(CatalogSchemaError):
-            plan_for(12, category='Speaker')
+            plan_for(21, category='Speaker')
         with self.assertRaises(CatalogSchemaError):
-            plan_for(11, category='Monitor')
+            plan_for(22, category='Monitor')
 
     def test_failed_group_transition_is_not_retried(self):
         calls = []
@@ -331,3 +331,42 @@ class BrowserCollectionTests(unittest.TestCase):
         with self.assertRaisesRegex(CatalogSchemaError, 'already failed'):
             provider.fetch(plan_for(11, category='Speaker')[-1])
         self.assertEqual(calls.count('next_group'), 1)
+
+
+    def test_monitor_two_boundaries_and_sequential_second_group(self):
+        calls = []
+        def transition(action, key):
+            calls.append((action, key))
+            start = (key.page - 1) * key.size + 1
+            return replace(observation(key.sort, key.page,
+                                       range(start, start + key.size), 4723,
+                                       size=key.size), key=key)
+        provider = BrowserPageProvider(transition, category='Monitor', best_pages=21)
+        preview = collect_category(CategorySpec('Monitor', '112757', 21), provider)
+        self.assertEqual([a for a, _ in calls],
+                         ['new', 'size90', 'best', *(f'page{n}' for n in range(2,11)),
+                          'next_group', *(f'page{n}' for n in range(12,21)), 'next_group'])
+        self.assertEqual([k.page for a, k in calls if a == 'next_group'], [11, 21])
+        self.assertEqual(preview.requested_pages[-1], PageKey('112757', 'BEST', 21, 90))
+        self.assertEqual((preview.raw_rows, len(preview.rows), preview.new_best_overlap),
+                         (1980, 1890, 90))
+        self.assertEqual(len(calls), 23)
+
+    def test_speaker_full_scope_and_earphone_natural_end(self):
+        for category, code, count, cap, expected_last in (
+                ('Speaker', '11252452', 1881, 20, 20),
+                ('Earphone', '11252571', 350, 20, 4)):
+            with self.subTest(category=category):
+                calls = []
+                def transition(action, key):
+                    calls.append((action, key))
+                    start = (key.page - 1) * key.size + 1
+                    return replace(observation(key.sort, key.page,
+                                               range(start, min(count, start+key.size-1)+1),
+                                               count, size=key.size), key=key)
+                provider = BrowserPageProvider(transition, category=category, best_pages=cap)
+                preview = collect_category(CategorySpec(category, code, cap), provider)
+                self.assertEqual(preview.requested_pages[-1].page, expected_last)
+                self.assertEqual([k.page for a, k in calls if a == 'next_group'],
+                                 [11] if expected_last == 20 else [])
+                self.assertEqual(preview.raw_rows, 90 + min(count, cap*90))

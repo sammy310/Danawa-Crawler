@@ -1,6 +1,6 @@
 """Bounded configured-category browser collection preview, not a production crawler.
 
-One normal browser session, at most thirteen UI actions. No replay, retries,
+One normal browser session, at most twenty-three UI actions. No replay, retries,
 identity changes, history writes or scheduled execution. Only run where
 ordinary browser automation and the proposed collection are permitted.
 """
@@ -16,7 +16,7 @@ from danawa_browser_probe import (TIMEOUT, DENIAL, ActionTrace, guard_status,
 from danawa_browser_steps import (apply_action, prepare_pagination, wait_for_catalog_dom,
                                   catalog_dom_report, inspect_pagination_end, prepare_next_group,
                                   pagination_snapshot, pagination_neighborhood,
-                                  SORT_LABELS, SIZE_LABEL, MAX_PREVIEW_PAGE, NEXT_GROUP_PAGE)
+                                  SORT_LABELS, SIZE_LABEL, MAX_PREVIEW_PAGE, GROUP_BOUNDARIES)
 from danawa_catalog_collection import (CategorySpec, PageKey, collect_category,
                                        read_categories, OBSERVED_CODES)
 from danawa_rsc import CatalogSchemaError, require
@@ -26,20 +26,20 @@ from danawa_browser_readiness import (CatalogActivity, initial_catalog_ids, ui_s
 
 SPEC = CategorySpec('CPU', '112747', 2)
 WARMUP = PageKey('112747', 'NEW', 1, 30)
-MAX_BEST_PAGES = NEXT_GROUP_PAGE
-# All categories passed a local two-page preview or more.
-# Speaker alone may test the observed first group boundary. The actual
-# behavior of that button is not assumed to be verified.
+MAX_BEST_PAGES = MAX_PREVIEW_PAGE
+# Speaker verified the first group boundary (10 -> 11).
+# Other long categories can preview the second group up to page 20.
+# Monitor alone may test the second boundary (20 -> 21).
 PREVIEW_SCOPES = {
     'CPU': ('112747', 4), 'RAM': ('112752', 10),
     'SSD': ('112760', 5), 'VGA': ('112753', 10),
     'MBoard': ('112751', 10), 'HDD': ('112763', 3),
-    'Power': ('112777', 10), 'Cooler': ('11236855', 10),
-    'Case': ('112775', 10), 'Monitor': ('112757', 10),
-    'Speaker': ('11252452', 11), 'Headphone': ('11252453', 10),
-    'Earphone': ('11252571', 10), 'Headset': ('11252451', 5),
-    'Keyboard': ('112782', 10), 'Mouse': ('112787', 10),
-    'Laptop': ('112758', 10),
+    'Power': ('112777', 10), 'Cooler': ('11236855', 20),
+    'Case': ('112775', 10), 'Monitor': ('112757', 21),
+    'Speaker': ('11252452', 20), 'Headphone': ('11252453', 10),
+    'Earphone': ('11252571', 20), 'Headset': ('11252451', 5),
+    'Keyboard': ('112782', 10), 'Mouse': ('112787', 20),
+    'Laptop': ('112758', 20),
 }
 
 
@@ -79,7 +79,7 @@ class BrowserPageProvider:
                 require(warmup.key == self.warmup and warmup.page.page == self.warmup.page
                         and warmup.page.page_size == self.warmup.size, 'Invalid warmup observation')
             action = ('size90' if self.index == 0 else 'best' if self.index == 1
-                      else 'next_group' if key.page == NEXT_GROUP_PAGE
+                      else 'next_group' if key.page in GROUP_BOUNDARIES
                       else f'page{key.page}')
             result = self.transition(action, key)
             require(result.key == key and result.page.page == key.page
@@ -181,7 +181,8 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                 phase(f'{label}:prepare')
                 group_control = None
                 if action == 'next_group':
-                    require(spec.name == 'Speaker' and key.page == NEXT_GROUP_PAGE,
+                    require(key.page in GROUP_BOUNDARIES and key in plan
+                            and (key.page == 11 or spec.name == 'Monitor'),
                             'Unverified page group transition')
                     group_control = prepare_next_group(
                         page, check_stopped=check_stopped, timeout=TIMEOUT,
@@ -300,7 +301,7 @@ def main():
     cli.add_argument('--category', choices=tuple(PREVIEW_SCOPES), default='CPU')
     cli.add_argument('--best-pages', type=int, choices=range(1, MAX_BEST_PAGES + 1),
                      default=SPEC.best_page_cap,
-                     help='BEST page cap (default: 2; Speaker boundary test up to 11, others configured cap or 10)')
+                     help='BEST page cap (default: 2; Monitor up to 21, others configured cap or 20)')
     cli.add_argument('--audit-history', action='store_true',
                      help='Read-only comparison against the selected category history CSV')
     cli.add_argument('--inspect-pagination-end', action='store_true',

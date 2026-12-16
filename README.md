@@ -504,3 +504,17 @@ decode_profile에 Playwright request.timing의 유효한 상대 구간만 추가
     python danawa_browser_collection.py --category Speaker --best-pages 11 --audit-history --inspect-pagination-end --confirm-permitted
 
 허용된 환경에서만 실행합니다. 실패 시 새 group_state 로그로 판단하며 자동 재시도나 강제 클릭은 없습니다. 수집 상한과 운영 크롤러, 가격 이력은 변경하지 않습니다.
+
+
+### DC-14B-7A-5: 첫 그룹 전환 실환경 성공 및 두 번째 경계
+
+Speaker 11페이지 검증은 37.292초에 완료되었습니다. 13개 조작 exact, 1080행/1028 고유 대표 ID/52개 NEW-BEST 중복, 기존 ID 1009개, 최신 비교 가능 1006개 중 구조 일치 986개, 불일치 20개, 공유 구성원 0개였습니다. 이력 변경은 없습니다. 10→11 그룹 버튼 클릭 한 번으로 BEST 11/90 응답과 현재 페이지 11 및 90개 상품 순서가 검증되었습니다. 11~20 번호와 이전/다음 그룹 버튼 모두 확인했습니다. 이전 실패의 정확한 원인은 당시 세부 로그 부재로 확정할 수 없습니다.
+
+정확한 그룹 전환 버튼과 응답/DOM 검증을 유지한 채 12~20 페이지 번호 이동 및 20→21 그룹 경계에 대응합니다. 기존 설정을 초과하지 않으며, 21페이지는 Monitor에서만 명시적으로 시험할 수 있습니다. 다른 카테고리는 기존 설정과 20 중 작은 값까지 허용합니다. 기본 2페이지, 마지막 페이지 자연 종료, 거부/실패 즉시 중단, 자동 재시도 금지, 가격 이력 읽기 전용은 유지합니다. 21페이지 초과는 아직 미허용입니다. 최대 23회 UI 조작입니다. 실제 두 번째 그룹 내 순차 이동 및 두 번째 경계는 아직 미검증입니다.
+
+성능: 13개 응답 합계 9,372,888 바이트, body_read 19.217398초, RSC 파싱 0.117423초, decode 합계 19.343933초입니다. 11페이지 body_read 2.868352초, 브라우저 request_to_headers_ms 693.949, headers_to_complete_ms 19.024입니다. 브라우저/Playwright 본문 획득 경로를 우선 조사하되 서로 다른 타이밍 기준으로 순수 IPC 시간을 추정하지 않습니다. 성능 최적화는 아직 적용하지 않았습니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category Monitor --best-pages 21 --audit-history --inspect-pagination-end --confirm-permitted
+
+허용된 환경에서만 실행합니다. 기존 설정 25페이지인 Monitor의 20→21 경계가 주요 검증 대상입니다. 기존 Speaker 20페이지 범위도 명시적으로 검증할 수 있습니다. 운영 크롤러 및 가격 이력 변경 없음.

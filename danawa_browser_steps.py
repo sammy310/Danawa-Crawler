@@ -2,8 +2,9 @@
 
 SORT_LABELS = {'BEST': '인기상품순', 'NEW': '신상품순'}
 SIZE_LABEL = '페이지당 아이템 개수'
-MAX_PREVIEW_PAGE = 10
+MAX_PREVIEW_PAGE = 21
 NEXT_GROUP_PAGE = 11
+GROUP_BOUNDARIES = (11, 21)
 NEXT_GROUP_LABEL = '다음 페이지 그룹'
 PRIMARY_TITLE_SELECTOR = ('#productListArea .dnw-product-list > .dnw-catalog-item > '
                           '.dnw-product-list-item > .dnw-product-info '
@@ -15,7 +16,8 @@ def apply_action(page, action):
         page.get_by_role('tab', name=SORT_LABELS['NEW'], exact=True).click()
     elif action == 'size90':
         page.get_by_label(SIZE_LABEL, exact=True).select_option('90')
-    elif action in tuple(f'page{n}' for n in range(2, MAX_PREVIEW_PAGE + 1)):
+    elif action in tuple(f'page{n}' for n in range(2, MAX_PREVIEW_PAGE + 1)
+                         if n not in GROUP_BOUNDARIES):
         page.get_by_role('button', name=f'페이지 {action[4:]}', exact=True).click()
     else:
         raise ValueError('Unsupported browser action')
@@ -181,7 +183,8 @@ def prepare_pagination(page, *, check_stopped, timeout=20000, current_page=1, ta
     from time import monotonic
     from danawa_rsc import require
     require(type(current_page) is int and type(target_page) is int
-            and 1 <= current_page < target_page <= MAX_PREVIEW_PAGE and target_page == current_page + 1,
+            and 1 <= current_page < target_page <= MAX_PREVIEW_PAGE
+            and target_page == current_page + 1 and target_page not in GROUP_BOUNDARIES,
             'Unsupported pagination transition')
     current = page.get_by_role('button', name=f'페이지 {current_page}', exact=True)
     target = page.get_by_role('button', name=f'페이지 {target_page}', exact=True)
@@ -215,7 +218,7 @@ def prepare_next_group(page, *, check_stopped, timeout=20000,
     from time import monotonic
     from danawa_rsc import require, CatalogSchemaError
     require(type(current_page) is int and type(target_page) is int and
-            (current_page, target_page) == (10, NEXT_GROUP_PAGE),
+            target_page in GROUP_BOUNDARIES and current_page == target_page - 1,
             'Unsupported page group transition')
     current = page.locator(
         f'button[aria-label="페이지 {current_page}"][aria-current="page"]:visible')
@@ -268,7 +271,7 @@ def prepare_next_group(page, *, check_stopped, timeout=20000,
             status['neighborhood'] = pagination_neighborhood(page)
             check_stopped()
             raise CatalogSchemaError(
-                'Next page group control not ready at page 10; group_state='
+                f'Next page group control not ready at page {current_page}; group_state='
                 + json.dumps(status, ensure_ascii=True, sort_keys=True))
         page.wait_for_timeout(250)
 

@@ -445,7 +445,7 @@ class BrowserDomFixtureTests(unittest.TestCase):
                         'aria-current'), 'page')
                     with self.assertRaises(CatalogSchemaError):
                         prepare_next_group(page, check_stopped=lambda: None,
-                                           current_page=20, target_page=21)
+                                           current_page=30, target_page=31)
                 finally:
                     context.close()
             finally:
@@ -486,6 +486,70 @@ class BrowserDomFixtureTests(unittest.TestCase):
                             self.assertIn('group_state=', str(error.exception))
                             self.assertIn(expected, str(error.exception))
                             self.assertEqual(page.evaluate('window.clicks'), 0)
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
+
+    def test_second_group_numbered_actions_and_second_boundary(self):
+        from playwright.sync_api import sync_playwright
+        from danawa_rsc import CatalogSchemaError
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    page.set_content('''<nav id="pagination"></nav>
+                      <script>
+                      window.clicks = [];
+                      const nav = document.querySelector('#pagination');
+                      function group(start) {
+                        nav.innerHTML = '';
+                        for (let n=start; n<start+10; n++) {
+                          const b = document.createElement('button');
+                          b.setAttribute('aria-label','페이지 '+n);
+                          b.textContent = n;
+                          if (n===start) b.setAttribute('aria-current','page');
+                          b.onclick = () => {
+                            window.clicks.push(n);
+                            nav.querySelector('[aria-current]').removeAttribute('aria-current');
+                            b.setAttribute('aria-current','page');
+                          };
+                          nav.appendChild(b);
+                        }
+                        const next = document.createElement('button');
+                        next.setAttribute('aria-label','다음 페이지 그룹');
+                        next.textContent = 'Next';
+                        next.onclick = () => { window.clicks.push(start+10); group(start+10); };
+                        nav.appendChild(next);
+                      }
+                      group(11);
+                      </script>''')
+                    for n in range(12,21):
+                        prepare_pagination(page, check_stopped=lambda: None,
+                                           current_page=n-1, target_page=n, timeout=1000)
+                        apply_action(page, f'page{n}')
+                        self.assertEqual(page.get_by_role('button', name=f'페이지 {n}').get_attribute(
+                            'aria-current'), 'page')
+                    with self.assertRaises(CatalogSchemaError):
+                        prepare_pagination(page, check_stopped=lambda: None,
+                                           current_page=20, target_page=21)
+                    with self.assertRaises(ValueError):
+                        apply_action(page, 'page21')
+                    control = prepare_next_group(page, check_stopped=lambda: None,
+                                                 current_page=20, target_page=21, timeout=1000)
+                    self.assertEqual(page.evaluate('window.clicks'), list(range(12,21)))
+                    control.click()
+                    self.assertEqual(page.evaluate('window.clicks'), list(range(12,22)))
+                    self.assertEqual(page.get_by_role('button', name='페이지 21').get_attribute(
+                        'aria-current'), 'page')
                 finally:
                     context.close()
             finally:
