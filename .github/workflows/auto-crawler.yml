@@ -7,6 +7,18 @@ on:
         description: Run one read-only product-list diagnostic instead of crawling
         type: boolean
         default: false
+      browser_probe:
+        description: Confirm permitted hosted browser automation; one CPU NEW read-only diagnostic
+        type: boolean
+        default: false
+      history_preview:
+        description: Confirm permitted hosted automation; stage one CPU history update without publishing
+        type: boolean
+        default: false
+      full_history_preview:
+        description: Confirm permitted hosted automation for all categories; stage without publishing
+        type: boolean
+        default: false
   pull_request:
     branches: [master]
   schedule:
@@ -29,9 +41,22 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
+      - name: Check manual mode selection
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          LEGACY_PROBE: ${{ inputs.probe_only }}
+          BROWSER_PROBE: ${{ inputs.browser_probe }}
+          HISTORY_PREVIEW: ${{ inputs.history_preview }}
+          FULL_HISTORY_PREVIEW: ${{ inputs.full_history_preview }}
+        run: |
+          count=0
+          for mode in "$LEGACY_PROBE" "$BROWSER_PROBE" "$HISTORY_PREVIEW" "$FULL_HISTORY_PREVIEW"; do
+            if [ "$mode" = true ]; then count=$((count + 1)); fi
+          done
+          test "$count" -le 1
 
   probe:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_only }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_only && !inputs.browser_probe && !inputs.history_preview && !inputs.full_history_preview }}
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -45,8 +70,58 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python danawa_crawler.py --probe
 
+  hosted-browser-probe:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_probe && !inputs.probe_only && !inputs.history_preview && !inputs.full_history_preview }}
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: danawa-hosted-browser-diagnostic
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt -r requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: One permitted CPU NEW browser diagnostic
+        run: python danawa_browser_probe.py --action new --headless --confirm-permitted
+
+  hosted-history-preview:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.history_preview || inputs.full_history_preview) && !inputs.probe_only && !inputs.browser_probe }}
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    concurrency:
+      group: danawa-hosted-browser-diagnostic
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt -r requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify CPU history update without publishing
+        if: inputs.history_preview
+        run: python danawa_operational_preview.py --category CPU --confirm-permitted
+      - name: Verify configured batch without publishing
+        if: inputs.full_history_preview
+        run: python danawa_operational_preview.py --all-categories --confirm-permitted
+      - name: Verify tracked files unchanged
+        run: git diff --exit-code -- crawl_data
+
   crawl:
-    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && !inputs.probe_only }}
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && !inputs.probe_only && !inputs.browser_probe && !inputs.history_preview && !inputs.full_history_preview }}
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 120
