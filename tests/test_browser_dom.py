@@ -422,18 +422,20 @@ class BrowserDomFixtureTests(unittest.TestCase):
                 try:
                     page = context.new_page()
                     page.route('**/*', lambda route: route.abort())
-                    page.set_content('''<nav>
+                    page.set_content('''<nav id="outer"><nav id="inner">
                       <button aria-label="페이지 9">9</button>
                       <button aria-label="페이지 10" aria-current="page">10</button>
                       <button aria-label="다음 페이지 그룹" id="forward"><svg width="16" height="16"></svg></button>
-                      </nav><button aria-label="다음 페이지 그룹" id="other">Other</button>
+                      </nav></nav><button aria-label="다음 페이지 그룹" id="other">Other</button>
                       <script>window.clicks=0;
                       document.querySelector('#forward').onclick=()=>{
                         window.clicks++;
-                        document.querySelector('nav').innerHTML='<button aria-label="페이지 11" aria-current="page">11</button>';
+                        document.querySelector('#inner').innerHTML='<button aria-label="페이지 11" aria-current="page">11</button>';
                       };
                       document.querySelector('#other').onclick=()=>{window.clicks+=100;};
                       </script>''')
+                    self.assertEqual(page.locator('nav').filter(
+                        has=page.get_by_role('button', name='페이지 10', exact=True)).count(), 2)
                     control = prepare_next_group(page, check_stopped=lambda: None, timeout=1000)
                     self.assertEqual(page.evaluate('window.clicks'), 0)
                     self.assertEqual(control.get_attribute('id'), 'forward')
@@ -444,6 +446,46 @@ class BrowserDomFixtureTests(unittest.TestCase):
                     with self.assertRaises(CatalogSchemaError):
                         prepare_next_group(page, check_stopped=lambda: None,
                                            current_page=20, target_page=21)
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
+
+    def test_group_boundary_ambiguous_or_disabled_controls_stop_without_click(self):
+        from playwright.sync_api import sync_playwright
+        from danawa_rsc import CatalogSchemaError
+        with sync_playwright() as pw:
+            options = {'headless': True}
+            executable = os.getenv('DANAWA_TEST_BROWSER_EXECUTABLE')
+            if executable:
+                options['executable_path'] = executable
+            browser = pw.chromium.launch(**options)
+            try:
+                context = browser.new_context(service_workers='block', offline=True)
+                try:
+                    page = context.new_page()
+                    page.route('**/*', lambda route: route.abort())
+                    for buttons, expected in (
+                        ('<button aria-label="다음 페이지 그룹">Next</button>' * 2,
+                         '"forward_visible_matches": 2'),
+                        ('<button aria-label="다음 페이지 그룹" disabled>Next</button>',
+                         '"forward_enabled": false'),
+                    ):
+                        with self.subTest(expected=expected):
+                            page.set_content('''<section id="productListArea">
+                              <div class="dnw-product-list" style="height:1000px"></div>
+                              <nav><button aria-label="페이지 9">9</button>
+                              <button aria-label="페이지 10" aria-current="page">10</button>'''
+                              + buttons + '''</nav></section><script>
+                              window.clicks=0;
+                              document.addEventListener('click',()=>window.clicks++);
+                              </script>''')
+                            with self.assertRaises(CatalogSchemaError) as error:
+                                prepare_next_group(page, check_stopped=lambda: None, timeout=100)
+                            self.assertIn('group_state=', str(error.exception))
+                            self.assertIn(expected, str(error.exception))
+                            self.assertEqual(page.evaluate('window.clicks'), 0)
                 finally:
                     context.close()
             finally:

@@ -492,3 +492,15 @@ decode_profile에 Playwright request.timing의 유효한 상대 구간만 추가
     python danawa_browser_collection.py --category Speaker --best-pages 11 --audit-history --inspect-pagination-end --confirm-permitted
 
 자동 수집이 허용된 환경에서만 실행합니다. 성공하면 기존 900개 BEST에 11페이지 90개가 추가되며 NEW 포함 원시 행은 1080개 예상(현재 상품 수 유지 시)입니다. 실패 시 그대로 중단합니다. 운영 크롤러 및 가격 이력은 변경하지 않습니다.
+
+
+### DC-14B-7A-4: 첫 그룹 전환 준비 조건 보완
+
+사용자의 Speaker 11페이지 실행에서는 10페이지까지 기존 응답/DOM 검증을 통과한 후 next_group prepare(23.415초)에서 중단됐습니다. 다음 그룹 버튼 클릭과 11페이지 조회는 실행되지 않았습니다. 기존 전역 nav.filter(has=current)가 중첩 nav를 복수로 선택하거나 접근성 검색이 실제 native button 속성과 차이가 날 가능성이 있으나 세부 실패 조건이 없어 원인은 확정할 수 없습니다.
+
+관측한 native button의 정확한 aria-label, 현재 페이지 10의 aria-current, 표시 상태를 기준으로 다음 그룹 버튼을 포함하는 가장 가까운 nav를 선택합니다. 유일한 현재 페이지, 유일한 표시 버튼, 활성 상태 및 11페이지 번호의 미표시 조건을 유지합니다. 준비 단계에서 클릭하지 않으며 기존 응답 리스너 및 실제 11페이지 검증을 유지합니다. 실패 시 group_state에 제한된 개수·활성 상태와 기존 sanitized neighborhood를 출력하고 중단합니다. 중첩 nav, 범위 밖 동일 라벨 버튼, 복수/비활성 버튼을 오프라인 회귀 테스트로 확인하도록 보완했습니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category Speaker --best-pages 11 --audit-history --inspect-pagination-end --confirm-permitted
+
+허용된 환경에서만 실행합니다. 실패 시 새 group_state 로그로 판단하며 자동 재시도나 강제 클릭은 없습니다. 수집 상한과 운영 크롤러, 가격 이력은 변경하지 않습니다.

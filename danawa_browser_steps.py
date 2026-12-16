@@ -205,38 +205,71 @@ def prepare_pagination(page, *, check_stopped, timeout=20000, current_page=1, ta
 
 def prepare_next_group(page, *, check_stopped, timeout=20000,
                        current_page=10, target_page=NEXT_GROUP_PAGE):
-    """Resolve the single observed next-group control at the first boundary.
+    """Resolve the nearest enclosing nav with the observed group button.
 
-    This does not click it. The caller must register the expected catalog
-    response listener before the one ordinary click. An unverified next
-    block or other control is never selected automatically.
+    Use the exact native button attributes observed in the DOM, not a
+    global accessible-name search across every ancestor nav. Preparation
+    never clicks. The caller installs the response listener first.
     """
+    import json
     from time import monotonic
-    from danawa_rsc import require
+    from danawa_rsc import require, CatalogSchemaError
     require(type(current_page) is int and type(target_page) is int and
             (current_page, target_page) == (10, NEXT_GROUP_PAGE),
             'Unsupported page group transition')
-    current = page.get_by_role('button', name=f'페이지 {current_page}', exact=True)
-    target = page.get_by_role('button', name=f'페이지 {target_page}', exact=True)
-    nav = page.locator('nav').filter(has=current)
-    forward = nav.get_by_role('button', name=NEXT_GROUP_LABEL, exact=True)
+    current = page.locator(
+        f'button[aria-label="페이지 {current_page}"][aria-current="page"]:visible')
+    target = page.locator(f'button[aria-label="페이지 {target_page}"]:visible')
+    # A nested nav may cause filter(has=current) to match multiple
+    # ancestors. Select the nearest nav containing the exact group button,
+    # and still require a unique current button and unique visible target.
+    nav = current.locator(
+        f'xpath=ancestor::nav[.//button[@aria-label="{NEXT_GROUP_LABEL}"]][1]')
+    forward = nav.locator(f'button[aria-label="{NEXT_GROUP_LABEL}"]:visible')
+
+    def state():
+        current_count = current.count()
+        nav_count = nav.count() if current_count == 1 else 0
+        forward_count = forward.count() if nav_count == 1 else 0
+        return {'current_visible_matches': current_count,
+                'nearest_nav_matches': nav_count,
+                'forward_visible_matches': forward_count,
+                'forward_enabled': forward_count == 1 and forward.is_enabled(),
+                'target_visible_matches': target.count()}
+
     check_stopped()
-    if nav.count() != 1 or forward.count() != 1 or not forward.is_visible():
+    status = state()
+    if not (status['current_visible_matches'] == 1
+            and status['nearest_nav_matches'] == 1
+            and status['forward_visible_matches'] == 1
+            and status['forward_enabled']):
         require(catalog_bottom_snapshot(page, scroll=True)['found'],
                 'Catalog list boundary not found')
     deadline = monotonic() + timeout / 1000
     while True:
         check_stopped()
-        if (nav.count() == 1 and current.count() == 1 and current.is_visible()
-                and current.get_attribute('aria-current') == 'page'
-                and forward.count() == 1 and forward.is_visible() and forward.is_enabled()):
-            require(target.count() == 0 or
-                    (target.count() == 1 and not target.is_visible()),
+        status = state()
+        if (status['current_visible_matches'] == 1
+                and status['nearest_nav_matches'] == 1
+                and status['forward_visible_matches'] == 1
+                and status['forward_enabled']):
+            require(status['target_visible_matches'] == 0,
                     'Unexpected next page number already visible')
             check_stopped()
             return forward
-        require(monotonic() < deadline,
-                'Next page group control not ready at page 10')
+        if monotonic() >= deadline:
+            # Only bounded, sanitized diagnostics. No fallback click or
+            # request replay when the control cannot be resolved.
+            status['all_nav_matches'] = page.locator('nav').filter(has=current).count()
+            status['global_forward_dom_matches'] = page.locator(
+                f'button[aria-label="{NEXT_GROUP_LABEL}"]').count()
+            status['global_forward_role_matches'] = page.get_by_role(
+                'button', name=NEXT_GROUP_LABEL, exact=True).count()
+            status['neighborhood'] = pagination_neighborhood(page)
+            check_stopped()
+            raise CatalogSchemaError(
+                'Next page group control not ready at page 10; group_state='
+                + json.dumps(status, ensure_ascii=True, sort_keys=True))
         page.wait_for_timeout(250)
 
 
