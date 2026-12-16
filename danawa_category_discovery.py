@@ -9,7 +9,8 @@ import re
 import sys
 from collections import defaultdict
 
-from danawa_catalog_collection import (OBSERVED_CODES, category_id, read_categories,
+from danawa_catalog_collection import (OBSERVED_CODES, MULTI_CATEGORY_BASELINE,
+                                       category_id, read_categories,
                                        request_key)
 from danawa_rsc import CatalogSchemaError, parse_catalog, require
 from danawa_rsc_csv import preview_rows
@@ -69,6 +70,7 @@ def inspect_captures(paths, categories, *, repair_mojibake=False):
                           'internal_code': mappings.get(code),
                           'configured_best_page_cap': spec.best_page_cap,
                           'mapping_status': status,
+                          'multi_category_baseline': MULTI_CATEGORY_BASELINE.get(code, 'N'),
                           'observations': evidence,
                           'observed_sorts': sorted({r['sort'] for r in evidence})})
     return {'capture_count': file_count, 'category_count': len(inventory),

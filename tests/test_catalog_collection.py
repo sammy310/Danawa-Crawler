@@ -5,7 +5,7 @@ from pathlib import Path
 
 from danawa_catalog_collection import (
     CaptureProvider, CategorySpec, MissingObservation, PageKey, PageObservation,
-    collect_category, inspect_plan, read_categories, request_key,
+    collect_category, inspect_plan, read_categories, request_key, OBSERVED_CODES,
 )
 from danawa_rsc import CatalogSchemaError, parse_catalog
 from test_rsc_catalog import item, source
@@ -112,3 +112,32 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(len(categories), 17)
         self.assertEqual(categories['CPU'].best_page_cap, 4)
         self.assertEqual(categories['Laptop'].best_page_cap, 30)
+
+
+    def test_all_observed_category_requests_and_special_cases(self):
+        configured = read_categories('CrawlingCategory.csv')
+        expected = {
+            '112747': '747', '112752': '752', '112753': '753',
+            '112751': '751', '112760': '760', '112763': '763',
+            '112777': '777', '11236855': '36855', '112775': '775',
+            '112757': '757', '11252452': '52452', '11252453': '52453',
+            '11252571': '52571', '11252451': '38749', '112782': '782',
+            '112787': '787', '112758': '758',
+        }
+        self.assertEqual(OBSERVED_CODES, expected)
+        self.assertEqual(set(expected), {s.category_id for s in configured.values()})
+        for code, inner in expected.items():
+            with self.subTest(category=code):
+                flag = 'Y' if code == '11252452' else 'N'
+                req = request(categoryCode=inner, bSearchOptionMultiCategoryYN=flag)
+                req['url'] = 'https://prod.danawa.com/list/?cate=' + code
+                self.assertEqual(request_key(req), PageKey(code, 'BEST', 2, 90))
+                args = json.loads(req['postData']['text'])
+                args[0]['bSearchOptionMultiCategoryYN'] = 'N' if flag == 'Y' else 'Y'
+                req['postData']['text'] = json.dumps(args)
+                with self.assertRaisesRegex(CatalogSchemaError, 'Captured options'):
+                    request_key(req)
+        headset = request(categoryCode='52451')
+        headset['url'] = 'https://prod.danawa.com/list/?cate=11252451'
+        with self.assertRaisesRegex(CatalogSchemaError, 'Category mapping'):
+            request_key(headset)

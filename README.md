@@ -432,3 +432,19 @@ VGA 실제 제한 미리보기는 16.159초에 완료되었습니다. 네 차례
     python danawa_browser_collection.py --category VGA --best-pages 10 --audit-history --confirm-permitted
 
 운영 크롤러 및 가격 이력은 변경하지 않습니다. 확장 범위의 실제 온라인 실행은 아직 미검증입니다.
+
+
+### DC-14B-6A/B: 전체 카테고리 계약 및 제한 미리보기
+
+사용자가 제공한 danawa.zip의 26개 HAR(13개 카테고리별 최초 진입과 신상품순)를 오프라인으로 확인했습니다. 초기 HTML 13개에서 기존 상품 제목 selector로 정규 고유 ID 30개씩, BEST/NEW 탭과 30/60/90 표시 옵션을 확인했습니다. 신규 응답 13개는 HTTP 200, text/x-component, NEW 1페이지 30개, 전체 390개 대표 상품 및 236개 하위 옵션입니다. 기존 파서/CSV 변환기의 필드 검증 규칙을 별도 오프라인 검사에 적용했으며 표본에서 변환 실패는 없었습니다. 현재 커밋의 파서 직접 실행 및 신규 CI는 별도 확인 대상입니다. 원본 HAR, 응답 원문 및 요청 헤더는 저장소에 넣지 않습니다.
+
+특이점: Headset 외부 cate=11252451은 내부 categoryCode=38749입니다. Speaker(cate=11252452)는 별도 검색 필터 없는 NEW 관측에서 bSearchOptionMultiCategoryYN=Y입니다. 다른 카테고리는 N입니다. 관측한 매핑 17개를 고정 레지스트리에 등록하고 Speaker에만 Y를 요구합니다. 실제 브라우저 요청 수정이나 재생은 하지 않습니다. 기존 필터, HTTP 거부 중단, 응답/DOM/가격 형식 검증 및 대표 ID 보존 정책을 유지합니다. NEW 표본만으로 BEST 또는 90개 UI 동작을 검증한 것은 아닙니다.
+
+신규 13개 카테고리는 각각 최대 BEST 2페이지, 기존 CPU/RAM/SSD/VGA 검증 상한은 유지합니다. 전체 설정(최대 30페이지) 확장, 10→11페이지 이동 및 장시간 수집 성능은 별도 단계입니다. 자동 반복 실행, 운영 스케줄, 가격 이력 수정은 하지 않습니다. 17개 설정/매핑/계획과 Headset 및 Speaker 예외의 회귀 테스트를 추가합니다.
+
+    git pull --ff-only
+    python danawa_category_discovery.py
+    python danawa_browser_collection.py --category Headset --best-pages 2 --audit-history --confirm-permitted
+    python danawa_browser_collection.py --category Speaker --best-pages 2 --audit-history --confirm-permitted
+
+허용된 환경에서만 한 카테고리씩 실행하고 접근 거부 또는 검증 실패 시 중단합니다. 나머지 신규 카테고리도 동일한 명령으로 선택할 수 있습니다. 먼저 예외 두 종류의 실제 검증을 권장합니다. 운영 접근 허용 여부 및 hosted runner 접근은 아직 확인하지 않았습니다.

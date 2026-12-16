@@ -2,9 +2,9 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from danawa_browser_collection import (BrowserPageProvider, PLAN, SPEC, WARMUP,
+from danawa_browser_collection import (BrowserPageProvider, PLAN, SPEC, WARMUP, PREVIEW_SCOPES,
                                        plan_for, run_collection)
-from danawa_catalog_collection import collect_category, PageKey, CategorySpec
+from danawa_catalog_collection import collect_category, PageKey, CategorySpec, read_categories
 from danawa_rsc import CatalogSchemaError
 from test_catalog_collection import observation
 
@@ -167,7 +167,7 @@ class BrowserCollectionTests(unittest.TestCase):
             with self.assertRaises(CatalogSchemaError):
                 provider.fetch(PLAN[0])
         with self.assertRaises(CatalogSchemaError):
-            plan_for(2, category='HDD')
+            plan_for(2, category='Synthetic')
 
     def test_wrong_category_warmup_rejected(self):
         provider = BrowserPageProvider(
@@ -230,3 +230,30 @@ class BrowserCollectionTests(unittest.TestCase):
         self.assertEqual(preview.requested_pages[-1], PageKey('112753', 'BEST', 10, 90))
         self.assertEqual((preview.raw_rows, len(preview.rows), preview.new_best_overlap),
                          (957, 867, 90))
+
+
+    def test_all_configured_categories_have_bounded_plans(self):
+        configured = read_categories('CrawlingCategory.csv')
+        self.assertEqual(set(PREVIEW_SCOPES), set(configured))
+        established = {'CPU': 4, 'RAM': 10, 'SSD': 5, 'VGA': 10}
+        for name, spec in configured.items():
+            with self.subTest(category=name):
+                cap = established.get(name, 2)
+                self.assertEqual(PREVIEW_SCOPES[name], (spec.category_id, cap))
+                self.assertLessEqual(cap, spec.best_page_cap)
+                self.assertEqual(plan_for(cap, category=name)[-1],
+                                 PageKey(spec.category_id, 'BEST', cap, 90))
+                with self.assertRaises(CatalogSchemaError):
+                    plan_for(cap + 1, category=name)
+                calls = []
+                def transition(action, key):
+                    calls.append((action, key))
+                    start = 1 if key.sort == 'NEW' else 101 + (key.page - 1)*90
+                    return replace(observation(key.sort, key.page,
+                                               range(start, start + key.size),
+                                               638, size=key.size), key=key)
+                provider = BrowserPageProvider(transition, category=name)
+                preview = collect_category(CategorySpec(name, spec.category_id, 2), provider)
+                self.assertEqual(len(preview.rows), 270)
+                self.assertEqual([a for a, _ in calls], ['new','size90','best','page2'])
+                self.assertTrue(all(k.category_id == spec.category_id for _, k in calls))

@@ -11,10 +11,10 @@ from test_rsc_catalog import item, source
 
 CATEGORIES = {'CPU': CategorySpec('CPU', '112747', 4),
               'VGA': CategorySpec('VGA', '112753', 10),
-              'HDD': CategorySpec('HDD', '112763', 3)}
+              'Synthetic': CategorySpec('Synthetic', '999001', 3)}
 
 
-def entry(outer='112763', inner='763', sort='NEW', **changes):
+def entry(outer='999001', inner='99901', sort='NEW', **changes):
     args = dict(categoryCode=inner, sortMethod=sort, page=1, listCount=30,
                 viewMethod='LIST', zeroPriceYN='Y', addDelivery='N',
                 bSearchOptionMultiCategoryYN='N', sCompanyCategoryYN='N')
@@ -44,7 +44,7 @@ class CategoryDiscoveryTests(unittest.TestCase):
         result = self.scan(entry(), entry(sort='BEST'))
         candidate = result['categories'][2]
         self.assertEqual(candidate['mapping_status'], 'candidate_mapping')
-        self.assertEqual(candidate['internal_code'], '763')
+        self.assertEqual(candidate['internal_code'], '99901')
         self.assertEqual(candidate['observed_sorts'], ['BEST', 'NEW'])
         self.assertEqual(len(candidate['observations']), 2)
         self.assertEqual(OBSERVED_CODES, before)
@@ -85,3 +85,20 @@ class CategoryDiscoveryTests(unittest.TestCase):
                          [(1, 30), (2, 1)])
         self.assertEqual(result['candidate_mapping_count'], 0)
         self.assertFalse(result['production_ready'])
+
+
+    def test_speaker_observed_multi_category_is_not_a_global_relaxation(self):
+        categories = {'Speaker': CategorySpec('Speaker', '11252452', 20)}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'capture.har'
+            good = entry('11252452', '52452', bSearchOptionMultiCategoryYN='Y')
+            path.write_text(json.dumps({'log': {'entries': [good]}}), encoding='utf-8')
+            result = inspect_captures([path], categories)
+            self.assertEqual(result['categories'][0]['multi_category_baseline'], 'Y')
+            self.assertEqual(result['categories'][0]['observations'][0]['products'], 1)
+            for bad in (entry('11252452', '52452'),
+                        entry('11252452', '52452', bSearchOptionMultiCategoryYN='Y',
+                              searchMaker='selected')):
+                path.write_text(json.dumps({'log': {'entries': [bad]}}), encoding='utf-8')
+                with self.assertRaises(CatalogSchemaError):
+                    inspect_captures([path], categories)

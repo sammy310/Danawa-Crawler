@@ -1,7 +1,7 @@
 """Sanitized request-shape diagnostics. Never changes request acceptance."""
 import json
 
-from danawa_catalog_collection import request_key
+from danawa_catalog_collection import OBSERVED_CODES, request_key
 from danawa_rsc import CatalogSchemaError
 
 FIELDS = ('categoryCode', 'sortMethod', 'page', 'listCount', 'viewMethod',
@@ -11,7 +11,7 @@ FILTERS = ('searchMaker', 'searchBrand', 'searchAttributeValue',
            'priceRangeMinPrice', 'priceRangeMaxPrice', 'innerSearchKeyword',
            'innerDetailSearchKeyword', 'registerDateRange', 'sDiscountProductRate',
            'finderAttributeValue', 'bGamingNotebookFinderCategory')
-ENUMS = ('NEW', 'BEST', 'LIST', 'Y', 'N', '747', '752', '760', '$undefined', '')
+ENUMS = ('NEW', 'BEST', 'LIST', 'Y', 'N', '$undefined', '') + tuple(sorted(set(OBSERVED_CODES.values())))
 REASONS = {
     'Unexpected capture method': 'method',
     'Unexpected category URL': 'url',

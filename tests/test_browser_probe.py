@@ -149,3 +149,19 @@ class BrowserProbeTests(unittest.TestCase):
                 self.assertTrue(is_target_response(r, key))
                 with self.assertRaises(ProbeStopped):
                     decode_observation(r, key)
+
+
+    def test_headset_and_speaker_special_request_identity(self):
+        for code, inner, flag in (('11252451', '38749', 'N'),
+                                  ('11252452', '52452', 'Y')):
+            with self.subTest(category=code):
+                key = PageKey(code, 'NEW', 1, 30)
+                r = response(url='https://prod.danawa.com/list/?cate=' + code)
+                args = json.loads(r.request.post_data)
+                args[0].update(categoryCode=inner, bSearchOptionMultiCategoryYN=flag)
+                r.request.post_data = json.dumps(args)
+                self.assertTrue(is_target_response(r, key))
+                self.assertEqual(decode_observation(r, key).key, key)
+                args[0]['bSearchOptionMultiCategoryYN'] = 'N' if flag == 'Y' else 'Y'
+                r.request.post_data = json.dumps(args)
+                self.assertFalse(is_target_response(r, key))

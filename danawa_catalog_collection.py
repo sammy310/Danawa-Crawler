@@ -19,7 +19,16 @@ from danawa_rsc_preview import catalog_responses, load_capture
 
 LEGACY_PAGE_SIZE = 90
 # Only categories directly verified in the supplied browser observations.
-OBSERVED_CODES = {'112747': '747', '112752': '752', '112760': '760', '112753': '753'}
+OBSERVED_CODES = {
+    '112747': '747', '112752': '752', '112760': '760', '112753': '753',
+    '112751': '751', '112763': '763', '112777': '777', '11236855': '36855',
+    '112775': '775', '112757': '757', '11252452': '52452', '11252453': '52453',
+    '11252571': '52571', '11252451': '38749', '112782': '782',
+    '112787': '787', '112758': '758',
+}
+# The unfiltered Speaker UI was observed with this option enabled.
+# Do not accept either value indiscriminately or change outgoing requests.
+MULTI_CATEGORY_BASELINE = {'11252452': 'Y'}
 
 
 @dataclass(frozen=True)
@@ -114,7 +123,7 @@ def request_key(request, *, category_codes=None):
     require(all(args.get(k) in (None, '', '$undefined') for k in filters),
             'Filtered capture is not a baseline observation')
     require(args.get('zeroPriceYN') == 'Y' and args.get('addDelivery') == 'N'
-            and args.get('bSearchOptionMultiCategoryYN') == 'N'
+            and args.get('bSearchOptionMultiCategoryYN') == MULTI_CATEGORY_BASELINE.get(code, 'N')
             and args.get('sCompanyCategoryYN') == 'N',
             'Captured options differ from baseline')
     return PageKey(code, sort, page, size)
