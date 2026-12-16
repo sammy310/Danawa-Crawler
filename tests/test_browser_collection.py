@@ -237,7 +237,7 @@ class BrowserCollectionTests(unittest.TestCase):
         self.assertEqual(set(PREVIEW_SCOPES), set(configured))
         for name, spec in configured.items():
             with self.subTest(category=name):
-                cap = min(spec.best_page_cap, 10)
+                cap = min(spec.best_page_cap, 11 if name == 'Speaker' else 10)
                 self.assertEqual(PREVIEW_SCOPES[name], (spec.category_id, cap))
                 self.assertLessEqual(cap, spec.best_page_cap)
                 self.assertEqual(plan_for(cap, category=name)[-1],
@@ -292,3 +292,42 @@ class BrowserCollectionTests(unittest.TestCase):
             with self.assertRaises(CatalogSchemaError):
                 inspect_pagination_end(page, check_stopped=stop)
             self.assertEqual(snap.call_count, 4)
+
+
+    def test_speaker_boundary_is_one_explicit_transition(self):
+        calls = []
+        def transition(action, key):
+            calls.append((action, key))
+            start = (key.page - 1) * key.size + 1
+            return replace(observation(key.sort, key.page,
+                                       range(start, start + key.size), 1881,
+                                       size=key.size), key=key)
+        provider = BrowserPageProvider(transition, category='Speaker', best_pages=11)
+        preview = collect_category(CategorySpec('Speaker', '11252452', 11), provider)
+        self.assertEqual([a for a, _ in calls],
+                         ['new', 'size90', 'best', *(f'page{n}' for n in range(2,11)),
+                          'next_group'])
+        self.assertEqual(preview.requested_pages[-1], PageKey('11252452', 'BEST', 11, 90))
+        self.assertEqual((preview.raw_rows, len(preview.rows), preview.new_best_overlap),
+                         (1080, 990, 90))
+        with self.assertRaises(CatalogSchemaError):
+            plan_for(12, category='Speaker')
+        with self.assertRaises(CatalogSchemaError):
+            plan_for(11, category='Monitor')
+
+    def test_failed_group_transition_is_not_retried(self):
+        calls = []
+        def transition(action, key):
+            calls.append(action)
+            if action == 'next_group':
+                raise CatalogSchemaError('group changed without matching response')
+            start = (key.page - 1) * key.size + 1
+            return replace(observation(key.sort, key.page,
+                                       range(start, start + key.size), 1881,
+                                       size=key.size), key=key)
+        provider = BrowserPageProvider(transition, category='Speaker', best_pages=11)
+        with self.assertRaisesRegex(CatalogSchemaError, 'without matching response'):
+            collect_category(CategorySpec('Speaker', '11252452', 11), provider)
+        with self.assertRaisesRegex(CatalogSchemaError, 'already failed'):
+            provider.fetch(plan_for(11, category='Speaker')[-1])
+        self.assertEqual(calls.count('next_group'), 1)

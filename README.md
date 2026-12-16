@@ -478,3 +478,17 @@ decode_profile을 추가하여 응답 검증, response.body() 반환까지의 �
     python danawa_browser_collection.py --category Speaker --best-pages 10 --audit-history --inspect-pagination-end --confirm-permitted
 
 허용된 환경에서만 실행합니다. 새 로그의 decode_profile, pagination_end.neighborhood가 주요 관측 항목입니다. 실제 다음 그룹 컨트롤을 확인하지 못하면 일반 브라우저에서 페이지 이동 영역만 직접 확인해야 합니다. 운영 크롤러·이력·수집 상한은 변경하지 않습니다.
+
+
+### DC-14B-7A-3 / 7B-2: Speaker 첫 페이지 그룹 경계
+
+Speaker 10페이지 재검증은 26.854초에 완료되었습니다. 12개 UI 조작 exact, 990행/944개 고유 대표 ID/46개 중복, 기존 ID 925개, 최신 비교 가능 922개 중 구조 일치 903개로 이전 집계와 동일합니다. decode 11.426596초 중 body_read 11.318968초(99.06%), RSC 파싱 0.099965초, UTF-8 0.006742초였습니다. BEST 8→9페이지의 본문 크기는 736258→729571바이트인데 읽기 시간이 2.047487→0.413392초로 감소했습니다. 파서 자체의 누적 병목으로 볼 증거는 없으며 브라우저/전송 완료 대기와 전달 과정은 추가 구분이 필요합니다. 이번 시간 단축은 최적화 결과가 아닙니다.
+
+10페이지 nav에서 aria-label="다음 페이지 그룹" 버튼이 표시/활성 상태이고 이전 그룹 버튼은 숨김/비활성 상태임을 관측했습니다. Speaker에만 기존 10페이지에서 11페이지까지 명시적 미리보기 범위를 추가합니다. 번호 10이 현재 페이지인 동일 nav 안의 유일한 활성 버튼을 확인한 후, 정확한 BEST 11/90 응답 리스너를 설치하고 단 한 번 클릭합니다. 응답 및 DOM 현재 페이지 11/상품 순서 검증은 그대로입니다. 그룹 번호만 바뀌거나 다른 페이지가 조회되어 일치 응답을 얻지 못하면 실패로 종료하며, 현재 컨트롤 및 요청 집계를 보고하고 추가 클릭이나 재시도를 하지 않습니다. 이 버튼의 실제 동작은 아직 미검증입니다. 다른 카테고리 상한과 12~30페이지 제한은 유지합니다.
+
+decode_profile에 Playwright request.timing의 유효한 상대 구간만 추가합니다. request_to_headers_ms 및 headers_to_complete_ms는 브라우저가 보고한 구간이며 body_read와 시작/끝 시점이 다르므로 단순 차감하여 IPC 시간을 단정할 수 없습니다. 사용 불가능한 값은 생략합니다. 추가 요청, 두 번째 본문 읽기, 성능 최적화, 가격 이력 기록은 없습니다.
+
+    git pull --ff-only
+    python danawa_browser_collection.py --category Speaker --best-pages 11 --audit-history --inspect-pagination-end --confirm-permitted
+
+자동 수집이 허용된 환경에서만 실행합니다. 성공하면 기존 900개 BEST에 11페이지 90개가 추가되며 NEW 포함 원시 행은 1080개 예상(현재 상품 수 유지 시)입니다. 실패 시 그대로 중단합니다. 운영 크롤러 및 가격 이력은 변경하지 않습니다.

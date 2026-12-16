@@ -3,6 +3,8 @@
 SORT_LABELS = {'BEST': '인기상품순', 'NEW': '신상품순'}
 SIZE_LABEL = '페이지당 아이템 개수'
 MAX_PREVIEW_PAGE = 10
+NEXT_GROUP_PAGE = 11
+NEXT_GROUP_LABEL = '다음 페이지 그룹'
 PRIMARY_TITLE_SELECTOR = ('#productListArea .dnw-product-list > .dnw-catalog-item > '
                           '.dnw-product-list-item > .dnw-product-info '
                           '[data-testid="ProductListTitle"] a[href]')
@@ -123,7 +125,7 @@ def pagination_snapshot(page):
             getComputedStyle(el).visibility === 'visible';
         const knownLabel = s => {
             s = (s || '').trim().replace(/\\s+/g, ' ');
-            return /^(?:[0-9]{1,4}|[0-9]{1,4}\\s*페이지|페이지\\s*[0-9]{1,4}|(?:다음|이전|첫|마지막|현재)\\s*(?:페이지)?|더\\s*보기|상품\\s*더\\s*보기|next(?: page)?|previous(?: page)?|page\\s*[0-9]{1,4})$/i.test(s)
+            return /^(?:[0-9]{1,4}|[0-9]{1,4}\\s*페이지|페이지\\s*[0-9]{1,4}|(?:다음|이전|첫|마지막|현재)\\s*(?:페이지(?:\\s*그룹)?)?|더\\s*보기|상품\\s*더\\s*보기|next(?: page)?|previous(?: page)?|page\\s*[0-9]{1,4})$/i.test(s)
                 ? s : null;
         };
         const candidates = [];
@@ -198,6 +200,43 @@ def prepare_pagination(page, *, check_stopped, timeout=20000, current_page=1, ta
                 return
         require(monotonic() < deadline,
                 'Pagination controls not ready after one catalog scroll')
+        page.wait_for_timeout(250)
+
+
+def prepare_next_group(page, *, check_stopped, timeout=20000,
+                       current_page=10, target_page=NEXT_GROUP_PAGE):
+    """Resolve the single observed next-group control at the first boundary.
+
+    This does not click it. The caller must register the expected catalog
+    response listener before the one ordinary click. An unverified next
+    block or other control is never selected automatically.
+    """
+    from time import monotonic
+    from danawa_rsc import require
+    require(type(current_page) is int and type(target_page) is int and
+            (current_page, target_page) == (10, NEXT_GROUP_PAGE),
+            'Unsupported page group transition')
+    current = page.get_by_role('button', name=f'페이지 {current_page}', exact=True)
+    target = page.get_by_role('button', name=f'페이지 {target_page}', exact=True)
+    nav = page.locator('nav').filter(has=current)
+    forward = nav.get_by_role('button', name=NEXT_GROUP_LABEL, exact=True)
+    check_stopped()
+    if nav.count() != 1 or forward.count() != 1 or not forward.is_visible():
+        require(catalog_bottom_snapshot(page, scroll=True)['found'],
+                'Catalog list boundary not found')
+    deadline = monotonic() + timeout / 1000
+    while True:
+        check_stopped()
+        if (nav.count() == 1 and current.count() == 1 and current.is_visible()
+                and current.get_attribute('aria-current') == 'page'
+                and forward.count() == 1 and forward.is_visible() and forward.is_enabled()):
+            require(target.count() == 0 or
+                    (target.count() == 1 and not target.is_visible()),
+                    'Unexpected next page number already visible')
+            check_stopped()
+            return forward
+        require(monotonic() < deadline,
+                'Next page group control not ready at page 10')
         page.wait_for_timeout(250)
 
 

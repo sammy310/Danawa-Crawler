@@ -5,6 +5,7 @@ No replay, stealth, custom identity, authentication, bulk crawl, or price writes
 """
 import argparse
 import json
+import math
 import sys
 from time import monotonic
 from urllib.parse import urlsplit
@@ -111,6 +112,22 @@ class ActionTrace:
         return result
 
 
+def request_timing_profile(request):
+    """Browser-reported relative network intervals, not a second body read."""
+    timing = getattr(request, 'timing', None)
+    if not isinstance(timing, dict):
+        return {}
+    result = {}
+    for name, first, last in (
+            ('request_to_headers_ms', 'requestStart', 'responseStart'),
+            ('headers_to_complete_ms', 'responseStart', 'responseEnd')):
+        a, b = timing.get(first), timing.get(last)
+        if (type(a) in (int, float) and type(b) in (int, float)
+                and math.isfinite(a) and math.isfinite(b) and 0 <= a <= b):
+            result[name] = round(b - a, 3)
+    return result
+
+
 def decode_observation(response, key, *, profile=None):
     """Decode once; optionally record count-only wall-clock subphase metrics."""
     started = monotonic()
@@ -143,6 +160,9 @@ def decode_observation(response, key, *, profile=None):
                        total=round(finished - started, 6),
                        body_bytes=len(body), products=len(page.products),
                        variants=sum(len(p.variants) for p in page.products))
+        timing = request_timing_profile(response.request)
+        if timing:
+            profile['browser_network_timing'] = timing
     return PageObservation(key, page)
 
 

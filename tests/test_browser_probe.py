@@ -186,3 +186,18 @@ class BrowserProbeTests(unittest.TestCase):
             decode_observation(r, expected_key('new'), profile=refused_metrics)
         self.assertEqual(refused_metrics, {})
         r.body.assert_called_once_with()
+
+
+    def test_browser_network_timing_only_reports_valid_relative_durations(self):
+        from danawa_browser_probe import request_timing_profile
+        r = response()
+        r.request.timing = {'startTime': 123456789, 'requestStart': 20.0,
+                            'responseStart': 100.5, 'responseEnd': 430.75}
+        metrics = {}
+        decode_observation(r, expected_key('new'), profile=metrics)
+        self.assertEqual(metrics['browser_network_timing'],
+                         {'request_to_headers_ms': 80.5, 'headers_to_complete_ms': 330.25})
+        r.request.timing['responseEnd'] = -1
+        self.assertEqual(request_timing_profile(r.request), {'request_to_headers_ms': 80.5})
+        r.request.timing['responseStart'] = float('nan')
+        self.assertEqual(request_timing_profile(r.request), {})

@@ -1,6 +1,6 @@
 """Bounded configured-category browser collection preview, not a production crawler.
 
-One normal browser session, at most twelve UI actions. No replay, retries,
+One normal browser session, at most thirteen UI actions. No replay, retries,
 identity changes, history writes or scheduled execution. Only run where
 ordinary browser automation and the proposed collection are permitted.
 """
@@ -14,8 +14,9 @@ from urllib.parse import urlsplit
 from danawa_browser_probe import (TIMEOUT, DENIAL, ActionTrace, guard_status,
                                   same_catalog, is_target_response, decode_observation)
 from danawa_browser_steps import (apply_action, prepare_pagination, wait_for_catalog_dom,
-                                  catalog_dom_report, inspect_pagination_end,
-                                  SORT_LABELS, SIZE_LABEL, MAX_PREVIEW_PAGE)
+                                  catalog_dom_report, inspect_pagination_end, prepare_next_group,
+                                  pagination_snapshot, pagination_neighborhood,
+                                  SORT_LABELS, SIZE_LABEL, MAX_PREVIEW_PAGE, NEXT_GROUP_PAGE)
 from danawa_catalog_collection import (CategorySpec, PageKey, collect_category,
                                        read_categories, OBSERVED_CODES)
 from danawa_rsc import CatalogSchemaError, require
@@ -25,17 +26,17 @@ from danawa_browser_readiness import (CatalogActivity, initial_catalog_ids, ui_s
 
 SPEC = CategorySpec('CPU', '112747', 2)
 WARMUP = PageKey('112747', 'NEW', 1, 30)
-MAX_BEST_PAGES = MAX_PREVIEW_PAGE
-# All configured categories passed a local two-page preview or more.
-# Bound every category to the existing configured cap and at most ten
-# BEST pages until the next pagination block is observed.
+MAX_BEST_PAGES = NEXT_GROUP_PAGE
+# All categories passed a local two-page preview or more.
+# Speaker alone may test the observed first group boundary. The actual
+# behavior of that button is not assumed to be verified.
 PREVIEW_SCOPES = {
     'CPU': ('112747', 4), 'RAM': ('112752', 10),
     'SSD': ('112760', 5), 'VGA': ('112753', 10),
     'MBoard': ('112751', 10), 'HDD': ('112763', 3),
     'Power': ('112777', 10), 'Cooler': ('11236855', 10),
     'Case': ('112775', 10), 'Monitor': ('112757', 10),
-    'Speaker': ('11252452', 10), 'Headphone': ('11252453', 10),
+    'Speaker': ('11252452', 11), 'Headphone': ('11252453', 10),
     'Earphone': ('11252571', 10), 'Headset': ('11252451', 5),
     'Keyboard': ('112782', 10), 'Mouse': ('112787', 10),
     'Laptop': ('112758', 10),
@@ -78,6 +79,7 @@ class BrowserPageProvider:
                 require(warmup.key == self.warmup and warmup.page.page == self.warmup.page
                         and warmup.page.page_size == self.warmup.size, 'Invalid warmup observation')
             action = ('size90' if self.index == 0 else 'best' if self.index == 1
+                      else 'next_group' if key.page == NEXT_GROUP_PAGE
                       else f'page{key.page}')
             result = self.transition(action, key)
             require(result.key == key and result.page.page == key.page
@@ -177,7 +179,14 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                 label = f'{action}:{key.sort}:{key.page}:{key.size}'
                 require(len(actions) < len(plan) + 1, 'Browser action budget exhausted')
                 phase(f'{label}:prepare')
-                if key.page > 1:
+                group_control = None
+                if action == 'next_group':
+                    require(spec.name == 'Speaker' and key.page == NEXT_GROUP_PAGE,
+                            'Unverified page group transition')
+                    group_control = prepare_next_group(
+                        page, check_stopped=check_stopped, timeout=TIMEOUT,
+                        current_page=key.page - 1, target_page=key.page)
+                elif key.page > 1:
                     prepare_pagination(page, check_stopped=check_stopped, timeout=TIMEOUT,
                                        current_page=key.page - 1, target_page=key.page)
                 check_stopped()
@@ -193,6 +202,8 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                                               timeout=TIMEOUT) as info:
                         if action == 'best':
                             page.get_by_role('tab', name=SORT_LABELS['BEST'], exact=True).click()
+                        elif action == 'next_group':
+                            group_control.click()
                         else:
                             apply_action(page, action)
                         stage = 'response_wait'
@@ -229,6 +240,9 @@ def run_collection(*, permitted=False, headless=False, progress=None,
                     details = json.dumps(trace.summary(), ensure_ascii=True, sort_keys=True)
                     try:
                         snapshot = ui_snapshot(page)
+                        if action == 'next_group':
+                            snapshot['pagination'] = pagination_snapshot(page)
+                            snapshot['pagination_neighborhood'] = pagination_neighborhood(page)
                         if expected_ids is not None:
                             snapshot['dom_comparison'] = catalog_dom_report(
                                 page, key.sort, key.size, expected_ids,
@@ -286,7 +300,7 @@ def main():
     cli.add_argument('--category', choices=tuple(PREVIEW_SCOPES), default='CPU')
     cli.add_argument('--best-pages', type=int, choices=range(1, MAX_BEST_PAGES + 1),
                      default=SPEC.best_page_cap,
-                     help='BEST page cap (default: 2; configured cap or 10, whichever is lower)')
+                     help='BEST page cap (default: 2; Speaker boundary test up to 11, others configured cap or 10)')
     cli.add_argument('--audit-history', action='store_true',
                      help='Read-only comparison against the selected category history CSV')
     cli.add_argument('--inspect-pagination-end', action='store_true',
