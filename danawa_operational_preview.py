@@ -6,6 +6,7 @@ artifacts, raw response logs or automatic fallback. Staged files are temporary.
 import argparse
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 import json
 from pathlib import Path
 import sys
@@ -55,13 +56,13 @@ def verify_source(snapshot):
             'Monthly archive destination changed during preview')
 
 
-def stage_verified_category(snapshot, *, collect, timestamp, staging):
+def stage_verified_category(snapshot, *, collect, timestamp, staging, headless):
     verify_source(snapshot)
     category = snapshot.category
     source_bytes = snapshot.source_bytes
     source = source_bytes.decode('utf-8-sig')
     archive_month = snapshot.archive_month
-    report, preview = collect(permitted=True, headless=True, category=category,
+    report, preview = collect(permitted=True, headless=headless, category=category,
                               best_pages=snapshot.cap, return_preview=True)
     require(report['category'] == category and
             report['best_page_cap'] == snapshot.cap and
@@ -93,18 +94,18 @@ def stage_verified_category(snapshot, *, collect, timestamp, staging):
 
 
 
-def stage_category(category, *, permitted=False, collect=run_collection,
+def stage_category(category, *, permitted=False, headless=True, collect=run_collection,
                    history_dir=Path('crawl_data'), timestamp=None):
     require(permitted is True, 'Confirm permitted browser collection')
     timestamp = timestamp or current_timestamp()
     snapshot = preflight_category(category, history_dir=history_dir, timestamp=timestamp)
     with TemporaryDirectory(prefix='danawa-history-preview-') as staging:
         return stage_verified_category(snapshot, collect=collect, timestamp=timestamp,
-                                       staging=staging)
+                                       staging=staging, headless=headless)
 
 
-def stage_batch(*, permitted=False, collect=run_collection, history_dir=Path('crawl_data'),
-                timestamp=None, progress=None):
+def stage_batch(*, permitted=False, headless=True, collect=run_collection,
+                history_dir=Path('crawl_data'), timestamp=None, progress=None):
     """Full configured run, temporary files only, stop on the first failure."""
     require(permitted is True, 'Confirm permitted browser collection')
     timestamp = timestamp or current_timestamp()
@@ -117,7 +118,7 @@ def stage_batch(*, permitted=False, collect=run_collection, history_dir=Path('cr
         for snapshot in snapshots:
             if progress is not None:
                 progress(snapshot.category)
-            reports.append(stage_verified_category(snapshot, collect=collect,
+            reports.append(stage_verified_category(snapshot, collect=collect, headless=headless,
                                                    timestamp=timestamp, staging=staging))
         for snapshot in snapshots:
             verify_source(snapshot)
@@ -136,16 +137,24 @@ def main():
     group = cli.add_mutually_exclusive_group()
     group.add_argument('--category', choices=tuple(PREVIEW_SCOPES), default='CPU')
     group.add_argument('--all-categories', action='store_true')
+    cli.add_argument('--headed', action='store_true',
+                     help='Launch Chromium with a display (use xvfb-run on Linux CI)')
     cli.add_argument('--confirm-permitted', action='store_true')
     args = cli.parse_args()
     if not args.confirm_permitted:
         cli.error('Confirm permitted automation before starting')
+    mode = 'headed' if args.headed else 'headless'
+    print(f'Chromium mode: {mode}', file=sys.stderr, flush=True)
     try:
         if args.all_categories:
-            result = stage_batch(permitted=True, progress=lambda name: print(
+            result = stage_batch(permitted=True, headless=not args.headed, progress=lambda name: print(
                 f'Preview category: {name}', file=sys.stderr, flush=True))
         else:
-            result = stage_category(args.category, permitted=True)
+            # Report the last browser phase even if the first navigation is refused.
+            collect = partial(run_collection, progress=lambda name, seconds: print(
+                f'Phase: {name} ({seconds:.3f}s)', file=sys.stderr, flush=True))
+            result = stage_category(args.category, permitted=True, headless=not args.headed,
+                                    collect=collect)
     except ProbeStopped as exc:
         # ProbeStopped messages contain only the status and generic stop reason.
         print(f'Operational preview stopped: {exc}', file=sys.stderr)

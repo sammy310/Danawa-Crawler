@@ -13,6 +13,7 @@ from collections import Counter
 
 from danawa_catalog_collection import PageKey, PageObservation, category_id, request_key
 from danawa_document_audit import inspect_document
+from danawa_browser_readiness import CatalogActivity, initial_catalog_ids, wait_initial_ready
 from danawa_browser_steps import (apply_action, wait_for_catalog_dom, pagination_snapshot,
                                   catalog_bottom_snapshot, prepare_pagination, SORT_LABELS, SIZE_LABEL)
 from danawa_rsc import CatalogSchemaError, parse_catalog, require
@@ -219,6 +220,11 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
                     guard_status(stops[0])
 
             page.on('response', observe)
+            if action == 'new':
+                activity = CatalogActivity()
+                page.on('request', activity.request)
+                page.on('requestfinished', activity.finished)
+                page.on('requestfailed', activity.finished)
             page.on('request', observe_request)
             page.on('requestfailed', observe_failed)
             phase('initial_navigation')
@@ -240,6 +246,11 @@ def run_probe(action, *, headless=False, permitted=False, progress=None):
                     and before['catalog_unique_representative_ids'] == 30,
                     'Initial DOM does not match observed baseline')
             check_stopped()
+            if action == 'new':
+                # Use the same readiness check as the history preview before clicking NEW.
+                phase('initial_settle')
+                wait_initial_ready(page, activity, baseline_ids=initial_catalog_ids(initial.text()),
+                                   check_stopped=check_stopped, timeout=TIMEOUT)
             if action in ('inspect-pagination', 'inspect-bottom'):
                 phase('pagination_inspect')
                 snapshot = pagination_snapshot(page)
@@ -333,6 +344,7 @@ def main():
     args = cli.parse_args()
     if not args.confirm_permitted:
         cli.error('This optional probe requires --confirm-permitted; no browser was started')
+    print('Chromium mode:', 'headless' if args.headless else 'headed', file=sys.stderr, flush=True)
     def report_phase(name, elapsed):
         print(f'Phase: {name} ({elapsed:.3f}s)', file=sys.stderr, flush=True)
 

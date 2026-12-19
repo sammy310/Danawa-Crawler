@@ -565,6 +565,14 @@ Monitor 12페이지 GC 실험은 105.422초, 14/14 exact, 1170행/1155 고유 �
 
 ### Operational recovery: staged history update
 
+#### GitHub Actions에서 화면 모드로 CPU 수집 검증
+
+Auto Crawler의 **Run workflow**에서 이 변경이 포함된 브랜치를 선택하고 `history_preview`와 `headed`만 체크합니다. Ubuntu의 가상 화면(Xvfb)에서 Chromium을 띄워 CPU 신상품순 1페이지와 인기상품순 최대 4페이지를 수집합니다. 로그에서 `Chromium mode: headed`, `staged_history_verified: true`, `history_written: false`를 확인합니다. CSV 검증은 임시 폴더에서만 진행합니다.
+
+    gh workflow run auto-crawler.yml --ref codex/headed-actions-preview -f history_preview=true -f headed=true
+
+단일 신상품순 조회는 `browser_probe`, 전체 카테고리 검증은 `full_history_preview`를 `history_preview` 대신 선택합니다. `headed`는 브라우저 진단 하나와 함께 사용하며 기본값은 꺼짐입니다. 접근 거부 시 다른 모드로 재시도하지 않습니다. 정규 수집에는 영향을 주지 않습니다.
+
 The browser collector can now return validated rows to an internal caller without printing them. The offline history append preserves existing IDs, names and historical cells, applies the legacy zero sentinel to unobserved IDs, and validates the new CSV before publication. An explicit manual history_preview workflow runs the configured CPU scope, stages and verifies the updated CSV in temporary storage, and reports aggregate counts only. It does not upload artifacts, write crawl_data, push, or change issues. No scheduled behavior is switched. Browser and history diagnostics are mutually exclusive. Only run hosted automation after confirming the applicable access and collection permissions.
 
 The existing monthly archive transition and actual publication remain separate activation gates. Offline regression tests exercise existing/new IDs, missing observations, refusal, invalid input and unchanged source bytes. The hosted preview has not been run merely by opening or updating this PR.

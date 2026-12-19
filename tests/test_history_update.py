@@ -1,13 +1,14 @@
 import csv
+from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from danawa_catalog_collection import CollectionPreview, PageKey
 from danawa_history_update import merge_history, prepare_monthly_update, history_period, parse_history
-from danawa_operational_preview import stage_category, stage_batch
+from danawa_operational_preview import main, stage_category, stage_batch
 from danawa_rsc import CatalogSchemaError
 from danawa_browser_probe import ProbeStopped
 
@@ -62,10 +63,13 @@ class HistoryUpdateTests(unittest.TestCase):
             self.assertFalse(result['history_written'])
             self.assertEqual(path.read_bytes(), OLD.encode('utf-8'))
             self.assertEqual(list(Path(folder).iterdir()), [path])
+            collect.reset_mock()
             collect.side_effect = ProbeStopped('HTTP 403: access refused')
             with self.assertRaises(ProbeStopped):
-                stage_category('CPU', permitted=True, collect=collect,
+                stage_category('CPU', permitted=True, headless=False, collect=collect,
                                history_dir=Path(folder), timestamp=STAMP)
+            collect.assert_called_once_with(permitted=True, headless=False, category='CPU',
+                                            best_pages=4, return_preview=True)
             self.assertEqual(path.read_bytes(), OLD.encode('utf-8'))
 
     def test_permission_checked_before_collection(self):
@@ -74,6 +78,27 @@ class HistoryUpdateTests(unittest.TestCase):
             stage_category('CPU', collect=collect)
         collect.assert_not_called()
 
+    def test_headed_cli_reports_phase_and_stops_without_fallback(self):
+        def denied(**kwargs):
+            kwargs['progress']('initial_navigation', 0.5)
+            raise ProbeStopped('HTTP 403: access refused')
+
+        log = StringIO()
+        with patch('sys.argv', ['preview', '--headed', '--confirm-permitted']), \
+                patch('danawa_operational_preview.current_timestamp', return_value=STAMP), \
+                patch('danawa_operational_preview.preflight_category') as preflight, \
+                patch('danawa_operational_preview.run_collection', side_effect=denied) as collect, \
+                redirect_stderr(log):
+            snapshot = preflight.return_value
+            snapshot.category = 'CPU'
+            snapshot.source_bytes = OLD.encode()
+            snapshot.source_path.read_bytes.return_value = snapshot.source_bytes
+            snapshot.archive_path = None
+            self.assertEqual(main(), 2)
+        collect.assert_called_once()
+        self.assertIs(collect.call_args.kwargs['headless'], False)
+        self.assertIn('initial_navigation', log.getvalue())
+        self.assertIn('HTTP 403', log.getvalue())
 
     def test_monthly_plan_preserves_prior_month_and_refuses_mixed_history(self):
         active, archive, counts = prepare_monthly_update(OLD, ROWS, STAMP)
@@ -139,11 +164,12 @@ class HistoryUpdateTests(unittest.TestCase):
                          'history_written': False, 'unique_rows': len(ROWS),
                          'elapsed_seconds': 1.0}, CollectionPreview(ROWS, keys, 2, 0))
             collect = Mock(side_effect=successful)
-            report = stage_batch(permitted=True, collect=collect,
+            report = stage_batch(permitted=True, headless=False, collect=collect,
                                  history_dir=root, timestamp=STAMP)
             self.assertEqual(report['categories_completed'], len(specs))
             self.assertEqual(report['staged_files'], len(specs)*2)
             self.assertEqual([c.kwargs['category'] for c in collect.call_args_list], list(specs))
+            self.assertTrue(all(c.kwargs['headless'] is False for c in collect.call_args_list))
             self.assertEqual({p.name for p in root.iterdir()}, {f'{n}.csv' for n in specs})
             self.assertTrue(all(p.read_bytes() == original for p in root.iterdir()))
 
@@ -158,6 +184,7 @@ class HistoryUpdateTests(unittest.TestCase):
             with self.assertRaises(ProbeStopped):
                 stage_batch(permitted=True, collect=collect, history_dir=root, timestamp=STAMP)
             self.assertEqual(calls, list(specs)[:2])
+            self.assertTrue(all(c.kwargs['headless'] is True for c in collect.call_args_list))
             self.assertTrue(all(p.read_bytes() == original for p in root.iterdir()))
 
             collect.reset_mock()

@@ -19,6 +19,10 @@ on:
         description: Confirm permitted hosted automation for all categories; stage without publishing
         type: boolean
         default: false
+      headed:
+        description: Run Chromium under Xvfb with browser_probe, history_preview or full_history_preview
+        type: boolean
+        default: false
   pull_request:
     branches: [master]
   schedule:
@@ -48,12 +52,16 @@ jobs:
           BROWSER_PROBE: ${{ inputs.browser_probe }}
           HISTORY_PREVIEW: ${{ inputs.history_preview }}
           FULL_HISTORY_PREVIEW: ${{ inputs.full_history_preview }}
+          HEADED: ${{ inputs.headed }}
         run: |
           count=0
           for mode in "$LEGACY_PROBE" "$BROWSER_PROBE" "$HISTORY_PREVIEW" "$FULL_HISTORY_PREVIEW"; do
             if [ "$mode" = true ]; then count=$((count + 1)); fi
           done
-          test "$count" -le 1
+          if (( count > 1 )) || [[ "$HEADED" == true && ( "$count" != 1 || "$LEGACY_PROBE" == true ) ]]; then
+            echo "::error::Choose only one diagnostic. Headed mode requires browser_probe, history_preview or full_history_preview."
+            exit 1
+          fi
 
   probe:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_only && !inputs.browser_probe && !inputs.history_preview && !inputs.full_history_preview }}
@@ -90,7 +98,17 @@ jobs:
       - run: python -m pip install -r requirements.txt -r requirements-browser.txt
       - run: python -m playwright install --with-deps chromium
       - name: One permitted CPU NEW browser diagnostic
-        run: python danawa_browser_probe.py --action new --headless --confirm-permitted
+        env:
+          HEADED: ${{ inputs.headed }}
+        run: |
+          if [[ "$HEADED" == true ]]; then
+            if ! command -v xvfb-run || ! command -v xauth; then
+              sudo apt-get install -y --no-install-recommends xvfb xauth
+            fi
+            xvfb-run -a python danawa_browser_probe.py --action new --confirm-permitted
+          else
+            python danawa_browser_probe.py --action new --headless --confirm-permitted
+          fi
 
   hosted-history-preview:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.history_preview || inputs.full_history_preview) && !inputs.probe_only && !inputs.browser_probe }}
@@ -111,17 +129,29 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt -r requirements-browser.txt
       - run: python -m playwright install --with-deps chromium
-      - name: Verify CPU history update without publishing
-        if: inputs.history_preview
-        run: python danawa_operational_preview.py --category CPU --confirm-permitted
-      - name: Verify configured batch without publishing
-        if: inputs.full_history_preview
-        run: python danawa_operational_preview.py --all-categories --confirm-permitted
+      - name: Verify history update without publishing
+        env:
+          HEADED: ${{ inputs.headed }}
+          FULL_HISTORY_PREVIEW: ${{ inputs.full_history_preview }}
+        run: |
+          scope=(--category CPU)
+          if [[ "$FULL_HISTORY_PREVIEW" == true ]]; then
+            scope=(--all-categories)
+          fi
+          if [[ "$HEADED" == true ]]; then
+            if ! command -v xvfb-run || ! command -v xauth; then
+              sudo apt-get install -y --no-install-recommends xvfb xauth
+            fi
+            xvfb-run -a python danawa_operational_preview.py "${scope[@]}" --headed --confirm-permitted
+          else
+            python danawa_operational_preview.py "${scope[@]}" --confirm-permitted
+          fi
       - name: Verify tracked files unchanged
+        if: ${{ !cancelled() }}
         run: git diff --exit-code -- crawl_data
 
   crawl:
-    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && !inputs.probe_only && !inputs.browser_probe && !inputs.history_preview && !inputs.full_history_preview }}
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && !inputs.probe_only && !inputs.browser_probe && !inputs.history_preview && !inputs.full_history_preview && !inputs.headed }}
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 120
